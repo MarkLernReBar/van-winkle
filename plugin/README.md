@@ -37,7 +37,7 @@ What hasn't:
 - A questionnaire a customer actually sent, start to finish.
 - The finished files opened in Microsoft Excel or Word. They were checked with LibreOffice and by reading them back.
 - Exports from Loopio or Responsive. Spreadsheets should work like any other; nobody has tried one.
-- Windows.
+- A person using it on Windows. The automated tests pass there, and on Mac and Linux.
 
 Check every answer before it goes out, and [open an issue](https://github.com/MarkLernReBar/van-winkle/issues) when it gets one wrong. Please don't paste a customer's questionnaire there.
 

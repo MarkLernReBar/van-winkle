@@ -3,7 +3,7 @@
 Every file becomes sheets of cells. A Word table is a sheet; the running text of a Word file is one more
 sheet, with each paragraph in column A and whatever follows a question in column B.
 Writing changes only the cells it is given: the rest of the file is copied byte for byte."""
-import csv, io, re, zipfile
+import csv, io, itertools, re, zipfile
 from datetime import datetime, timedelta
 from xml.parsers import expat
 from xml.sax.saxutils import escape
@@ -667,15 +667,18 @@ class Csv:
             except UnicodeDecodeError:
                 pass
         self.enc = "utf-8" if self.enc == "utf-8-sig" and data[:3] != b"\xef\xbb\xbf" else self.enc
-        try:
-            self.d = csv.Sniffer().sniff(text[:8000], ",;\t|")
-            self.d.doublequote = True
-        except csv.Error:
-            self.d = csv.excel
-        self.rows = list(csv.reader(io.StringIO(text, newline=""), self.d))
+        self.d = {"delimiter": max(",;\t|", key=lambda d: self.fits(text, d))}
+        self.rows = list(csv.reader(io.StringIO(text, newline=""), **self.d))
         s = Sheet("Sheet")
         s.cells = {(r, c): v.strip() for r, row in enumerate(self.rows, 1) for c, v in enumerate(row, 1) if v.strip()}
         self.sheets = [s]
+
+    @staticmethod
+    def fits(text, d):
+        """How many of the first rows agree on their number of columns. csv.Sniffer guesses differently from one Python to the next."""
+        n = [len(r) for r in itertools.islice(csv.reader(io.StringIO(text, newline=""), delimiter=d), 200) if r]
+        wide = [x for x in n if x > 1]
+        return (max(map(wide.count, wide)), max(wide)) if wide else (0, 0)
 
     def write(self, answers):
         rows = [list(r) for r in self.rows]
@@ -683,7 +686,7 @@ class Csv:
             rows[r - 1] += [""] * (c - len(rows[r - 1]))
             rows[r - 1][c - 1] = ("'" + v) if re.match(r"[=+@]|-\D", v) else v
         o = io.StringIO(newline="")
-        csv.writer(o, self.d).writerows(rows)
+        csv.writer(o, **self.d).writerows(rows)
         return o.getvalue().encode(self.enc if self.enc != "cp1252" else "utf-8-sig")
 
 
