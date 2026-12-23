@@ -7,11 +7,14 @@ Python 3.8+, standard library only. It opens no network connection."""
 import argparse, collections, csv, hashlib, io, json, math, os, re, shutil, sys, unicodedata
 from datetime import date, timedelta
 
+sys.dont_write_bytecode = True  # leave nothing behind in the plugin's folder
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import files
 from files import Bad, letter
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
+MILD = {"yes", "no", "partial", "partially", "partly", "n/a", "na", "not applicable", "y", "n"}
+VERB = r"(?:do|does|did|is|are|was|were|has|have|had|can|could|will|would|may|should|must|shall)\b"
 NOBODY = "nobody yet"
 
 
@@ -30,9 +33,9 @@ def day(s):
     if m:
         return str(today() + timedelta(int(m[1]) * {"d": 1, "w": 7, "m": 30}[m[2]]))
     try:
-        return str(date.fromisoformat(s[:10]))
+        return str(date.fromisoformat(s + "-01" if re.fullmatch(r"\d{4}-\d\d", s) else s[:10]))
     except ValueError:
-        raise Bad(f"'{s}' is not a date. Use 2026-01-31, today or +2w")
+        raise Bad(f"'{s}' is not a date. Use 2026-01-31, 2026-01 (counts from the 1st), today or +2w")
 
 
 def load(p, d=None):
@@ -60,6 +63,22 @@ def save(p, x):
 def slug(s):
     a = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9]+", "-", a).strip("-")[:48] or hashlib.sha1(str(s).encode()).hexdigest()[:8]
+
+
+def no_pick(q):
+    """True for "What is your headcount?" beside a Yes/No dropdown: words answer it, a pick would only confuse."""
+    if not q.get("text") or not q.get("choice") or not {v.strip().lower() for v in q.get("options") or []} <= MILD:
+        return False
+    s = q["q"].strip().lower()
+    if re.search(r"(?:^|[.?!:;,]\s+(?:and |or |if so,? )?)" + VERB, s) or re.search(r"\bwhether\b", s):
+        return False
+    return bool(re.match(r"(?:please )?(?:describe|list|explain|state|name|give|provide|specify|outline|summari[sz]e)\b", s) or re.search(r"(?:^|[.?!:;,]\s+|^(?:in|at|for|to|from|by|on|with|under|within) )(?:what|which|where|when|who|how|why)\b", s) and s.endswith("?"))
+
+
+def heading_picks(s):
+    """The choices, when a column with no dropdown names them in its heading: Yes / No / Partial."""
+    m = re.search(r"\byes\b(?:\s*(?:/|,|\||\bor\b)\s*(?:no|partial(?:ly)?|partly|n/a|na|not applicable)\b)+", s, re.I)
+    return re.findall(r"yes|not applicable|n/a|\bna\b|\bno\b|partially|partial|partly", m[0], re.I) if m else []
 
 
 def many(n, w):
@@ -265,8 +284,10 @@ class Book:
             text = re.sub(r"(?<!\w)" + re.escape(a) + r"(?!\w)", "{customer}", text)
         return text
 
-    def mask_all(self, text):
+    def mask_all(self, text, but=None):
         for n in self.names():
+            if n == but:
+                continue
             text = self.mask(text, n).replace("{customer}", "another customer")
         return text
 
@@ -790,7 +811,7 @@ def upkeep(o):
     soon = [x for x in L if not b.stale(x) and b.due(x) <= str(today() + timedelta(45))]
     c = b.clashes()
     dd = [(i, d) for i, d in b.docs.items() if b.stale(d)]
-    print(f"{many(len(L), 'answer')}, {many(len(b.docs), 'document')}. {len(old)} out of date, {len(soon)} due within 45 days, {len(c)} that disagree")
+    print(f"{many(len(L), 'answer')}, {many(len(b.docs), 'document')}. {len(old)} out of date, {len(soon)} due within 45 days, {many(len(c), 'pair')} found that disagree (only near-identical questions are compared)")
     for x, y, why in c[:o.n]:
         print(f"DISAGREE {why}\n  {x['id']} {x['on']} {short(x['q'], 80)}: {short(x['a'], 90)}\n  {y['id']} {y['on']} {short(y['q'], 80)}: {short(y['a'], 90)}")
     for i, d in dd:
@@ -865,6 +886,8 @@ def open_job(o):
                         op = s.options(*x[k])
                         if op is not None and k == "choice":
                             x["options"] = op
+                        elif k == "choice" and m.get("top"):
+                            x["hint"] = heading_picks(s.get(m["top"], at[k]))
                 if x.get("locked"):
                     x.update(state="theirs", had=x.get("had") or "a formula fills this in")
                 if (taken or x.get("locked")) and not (o.over and not x.get("locked")):
@@ -874,6 +897,10 @@ def open_job(o):
             qs.sort(key=lambda x: f.place(*(["Text", x["row"], 1] if x["sheet"] == "Text" else [x["sheet"], *x[next(k for k in ("text", "choice") if k in x)]])))
         if not qs:
             raise Bad("no questions found. Look at the file with: look <file>, then say where they are with --map \"Sheet:q=B,choice=C,text=D,rows=5-80\"")
+        asked = {q["q"] for q in qs}
+        for t in {s.get(r, c) for s in f.sheets for r in range(1, s.size()[0] + 1) for c in range(1, s.size()[1] + 1)}:
+            if t and t not in asked and limit(t) and not o.limit:
+                print(f"THEIR RULE: {short(t, 240)}\n  If that is for every answer, open it with --limit \"{limit(t)[0]} {limit(t)[1]}\"")
         first = {}
         for q in qs:  # one box merged over several rows: the first question gets the text, the others keep only their pick
             at = (q["sheet"], *q["text"]) if q.get("text") else None
@@ -883,9 +910,17 @@ def open_job(o):
         spots = collections.Counter((q["sheet"], *q[k]) for q in qs for k in ("choice", "text") if q.get(k))
         if any(n > 1 for n in spots.values()):
             print("NOTE: some questions share one answer cell (merged). Answer them together under the first and skip the others")
+    if o.limit:
+        every = limit("up to " + o.limit)
+        if not every:
+            raise Bad('--limit looks like "300 char" or "200 word"')
+        for q in qs:
+            q["limit"] = q.get("limit") or every
     if o.look:
         for q in qs[:o.n]:
             print(f"  {q['id'] or '-'} [{short(q['section'], 30)}] {short(q['q'], 150)}" + (f"  pick: {' / '.join(q['options'])}" if q.get("options") else ""))
+        if len(qs) > o.n:
+            print(f"  and {len(qs) - o.n} more. See them all with --n {len(qs)}")
         print("Nothing opened yet")
         return
     name = slug(o.name or f"{o.customer} {today():%Y-%m}")
@@ -927,6 +962,8 @@ def look(o):
             L = [f"{letter(c)}={short(s.get(r, c), 70)}" + (f" <{'/'.join(s.options(r, c)[:6])}>" if s.options(r, c) else "") for c in range(1, W + 3) if s.get(r, c) or s.options(r, c)]
             if L:
                 print(f"{r}: " + " | ".join(L))
+        if R >= o.row + o.n:
+            print(f"rows {o.row + o.n} to {R} not shown. Go on with --row {o.row + o.n}")
 
 
 def fresh_same(b, q):
@@ -984,14 +1021,16 @@ def check(b, J, q, d, bad):
         if old:
             flags.append(f"{i} is out of date")
     no = unproven(a, texts + [b.cfg["name"], J["customer"]])
+    # "every quarter, not monthly" may repeat what they asked for, to say it isn't so
+    no = [x for x in no if not (x.lower() in q["q"].lower() and a.lower().count(x.lower()) == 1 and re.search(r"\b(?:not|rather than|instead of) (?:every |within |in |the |a )?" + re.escape(x), a, re.I))]
     if no:
         bad.append(f"{n}: not in {', '.join(map(str, src))}: {', '.join(no)}")
     if q.get("options"):
         hit = next((v for v in q["options"] if v.lower() == pick.lower()), None)
-        if not hit:
+        if not hit and (pick or not a or not no_pick(q)):
             bad.append(f"{n}: pick has to be one of: {' / '.join(q['options'])}")
         pick = hit or pick
-    elif q.get("choice") and not pick:
+    elif q.get("choice") and not pick and not (a and no_pick(q)):
         bad.append(f"{n}: this one needs a pick, such as Yes or No")
     elif pick and not q.get("choice") and J["kind"] != "list":
         bad.append(f"{n}: there is nowhere to put a pick. Say it in the answer")
@@ -1024,8 +1063,9 @@ def check(b, J, q, d, bad):
             flags.append("mostly words that aren't in the source")
     if POINTS.fullmatch(a) or re.search(r"\b(same as|as|see) (above|below)\b", a, re.I):
         flags.append("points at another answer that may not be next to it here")
+    far = ""
     if not set(words(q["q"])) & set(words(" ".join(texts))):
-        flags.append("the source seems to be about something else")
+        far = next((f"{i} answers \"{b.items[i]['q']}\"" if i in b.items else f"{i} is from {b.source(i)[1]}" for i in map(str, src) if i != "new"), "")
     more = {}
     for k, v in (d.get("more") or {}).items():
         slot = (q.get("more") or {}).get(k)
@@ -1040,7 +1080,9 @@ def check(b, J, q, d, bad):
             more[k] = v
     if d.get("note"):
         flags.append(str(d["note"]))
-    return {"answer": a, "pick": pick, "extra": more, "from": [str(i) for i in src], "flags": flags, "state": "check" if flags else "draft"}
+    if d.get("ask"):
+        flags.append(f"waiting for {d['ask']}: {d.get('why', '')}")
+    return {"who": str(d.get("ask") or ""), "why": str(d.get("why") or "") if d.get("ask") else "", "far": far, "answer": a, "pick": pick, "extra": more, "from": [str(i) for i in src], "flags": flags, "state": "check" if flags else "draft"}
 
 
 def fill(o):
@@ -1067,8 +1109,8 @@ def fill(o):
         if q.get("locked"):
             bad.append(f"{q['n']}: {q['locked']}")
             continue
-        keys = ("answer", "pick", "extra", "from", "flags", "who", "why", "by")
-        if d.get("ask") or "skip" in d:
+        keys = ("answer", "pick", "extra", "from", "flags", "far", "who", "why", "by")
+        if d.get("ask") and not d.get("answer") and not d.get("pick") or "skip" in d:
             for k in keys:
                 q.pop(k, None)
             if d.get("ask"):
@@ -1117,9 +1159,9 @@ def next_(o):
     for q in L[:o.n]:
         print(f"#{q['n']} {('(' + q['id'] + ') ') if q.get('id') else ''}{('[' + short(q['section'], 50) + '] ') if q.get('section') else ''}{q['q']}")
         if q.get("options"):
-            print(f"  pick one: {' / '.join(q['options'])}" + ("" if q.get("text") else ", no room for text"))
+            print(f"  pick one: {' / '.join(q['options'])}" + (", or leave the pick out: this isn't a yes or no question" if no_pick(q) else "" if q.get("text") else ", no room for text"))
         elif q.get("choice"):
-            print("  needs a pick")
+            print("  needs a pick" + (f": {' / '.join(q['hint'])}" if q.get("hint") else "") + (", or leave it out: this isn't a yes or no question" if no_pick(q) else ""))
         for k, m in (q.get("more") or {}).items():
             print(f"  also {k} \"{short(m['head'], 60)}\"" + (f": {' / '.join(m['options'])}" if m["options"] else ""))
         if q.get("limit"):
@@ -1156,6 +1198,11 @@ def uneven(J):
     return out
 
 
+def owes(q):
+    """Waiting for a person: for the whole answer, or for the part a draft is missing."""
+    return q.get("who") if q["state"] in ("ask", "check") else None
+
+
 def status(o):
     b = Book(o.dir)
     if not o.job:
@@ -1169,7 +1216,7 @@ def status(o):
     print(f"{J['name']}, {J['customer']}" + (f", due {J['due']} ({(date.fromisoformat(J['due']) - today()).days} days)" if J.get("due") else "") + f"\n{count(J)}")
     who = collections.defaultdict(list)
     for q in J["questions"]:
-        if q["state"] == "ask":
+        if owes(q):
             who[q["who"]].append(q)
     for w, L in who.items():
         print(f"\nWAITING FOR {w}")
@@ -1180,6 +1227,11 @@ def status(o):
         print("\nLOOK AT")
         for q in L:
             print(f"  #{q['n']} {short(q['q'], 90)}\n      {('[' + q['pick'] + '] ') if q.get('pick') else ''}{short(q.get('answer', ''), 120)}\n      {'; '.join(q['flags'])}")
+    L = [q for q in J["questions"] if q["state"] in ("draft", "check") and q.get("far")]
+    if L:
+        print("\nMATCHED BY MEANING, not by words. Does each source answer what they ask?")
+        for q in L:
+            print(f"  #{q['n']} {short(q['q'], 110)}\n      {short(q['far'], 130)}")
     for x, y, why in uneven(J):
         print(f"\nCONTRADICTION #{x} and #{y}: {why}")
 
@@ -1214,25 +1266,25 @@ def sheet(o):
     """A small Excel file one colleague can answer or approve in, without Claude."""
     b = Book(o.dir)
     path, J = job(b, o.job)
-    L = [q for q in J["questions"] if (q["state"] in ("draft", "check") if o.review else q["state"] == "ask" and q["who"].lower() == o.who.lower())]
+    L = [q for q in J["questions"] if (q["state"] in ("draft", "check") if o.review else (owes(q) or "").lower() == o.who.lower())]
     if not L:
-        who = sorted({q["who"] for q in J["questions"] if q["state"] == "ask"})
+        who = sorted({q["who"] for q in J["questions"] if owes(q)})
         raise Bad("nothing is drafted for a review" if o.review else f"nothing is waiting for {o.who}. " + (f"Waiting: {', '.join(who)}" if who else "Nobody owes an answer"))
     due = f"Needed by {day(o.by_day)}. " if o.by_day else ""
     lists, rows_ = {}, []
-    clean_src = lambda i: b.mask_all(b.source(i)[1])
+    clean_src = lambda i: b.mask_all(b.source(i)[1], J["customer"])
     if o.review:
         for r, q in enumerate(L, 5):
             lists[r, 7] = ["Yes", "Changed", "No"]
-            rows_.append([str(q["n"]), q["q"], q.get("pick", ""), q.get("answer", ""), "\n".join(clean_src(i) for i in q["from"]), "\n".join(map(b.mask_all, q.get("flags", []))), "", ""])
+            rows_.append([str(q["n"]), q["q"], q.get("pick", ""), q.get("answer", ""), "\n".join([clean_src(i) for i in q["from"]] + ([b.mask_all(q["far"], J["customer"])] if q.get("far") else [])), "\n".join((b.mask_all(x, J["customer"]) for x in q.get("flags", []))), "", ""])
         note = due + "Choose Yes, Changed or No in the OK column. For Changed, write the right answer next to it. Save the file and send it back."
         data = files.workbook("Review", f"{J['customer']}: answers for {o.who} to approve", note, REVIEW, rows_, [6, 42, 10, 58, 26, 30, 11, 48], (7, 8), lists)
     else:
         for r, q in enumerate(L, 5):
-            if q.get("options") or q.get("choice"):
-                lists[r, 4] = q.get("options") or ["Yes", "No", "N/A"]
+            if (q.get("options") or q.get("choice")) and not no_pick(q):
+                lists[r, 4] = q.get("options") or q.get("hint") or ["Yes", "No", "Partial", "N/A"]
             cap = f"\n(at most {q['limit'][0]} {q['limit'][1]}s)" if q.get("limit") else ""
-            rows_.append([str(q["n"]), q["q"] + cap, b.mask_all(q.get("why", "")), "", "", ""])
+            rows_.append([str(q["n"]), q["q"] + cap, b.mask_all((f"We would say: {q['answer']}\nStill missing: " if q.get("answer") else "") + q.get("why", ""), J["customer"]), "", "", ""])
         note = due + "Fill in the shaded cells. Write it the way the customer should read it. If you don't know, say who would. Save the file and send it back."
         data = files.workbook("Questions", f"{J['customer']}: {many(len(L), 'question')} for {o.who}", note, ASK, rows_, [6, 52, 42, 12, 62, 16], (4, 5, 6), lists)
     out = o.out or os.path.join(path, f"{'Review' if o.review else 'Questions'} for {o.who}, {J['customer']}.xlsx".replace("/", "-"))
@@ -1287,7 +1339,7 @@ def back(o):
                 continue
         else:
             pick, a, until = s.get(r, 4), s.get(r, 5), s.get(r, 6)
-            if q["state"] != "ask":
+            if not owes(q):
                 left.append(f"#{num} isn't waiting for an answer any more")
                 continue
             if not pick and not a:
@@ -1318,7 +1370,7 @@ def back(o):
             bad += [f"#{x}" for x in mine]
             continue
         what, i, old = add_item(b, b.mask(q["q"], J["customer"]), b.mask(a or pick, J["customer"]), pick, f"{o.by} said", str(today()), by=o.by, until=until)
-        for k in ("answer", "pick", "from", "flags", "who", "why", "by"):
+        for k in ("answer", "pick", "from", "flags", "far", "who", "why", "by"):
             q.pop(k, None)
         q.update({k: v for k, v in res.items() if v})
         q["from"] = [i]
@@ -1349,13 +1401,16 @@ def approve(o):
         raise Bad("give the numbers, or --clean for every draft with nothing to look at")
     done, no = 0, []
     for q in J["questions"]:
-        if want is None and q["state"] == "draft" or want is not None and q["n"] in want and q["state"] in ("draft", "check"):
+        if want is None and q["state"] == "draft" and not q.get("far") or want is not None and q["n"] in want and q["state"] in ("draft", "check"):
             q.update(state="approved", by=o.by, on=str(today()))
             done += 1
         elif want is not None and q["n"] in want and q["state"] != "approved":
             no.append(q["n"])
     save(os.path.join(path, "job.json"), J)
     print(f"{done} approved by {o.by}" + (f". Nothing to approve on {', '.join(map(str, no))}" if no else ""))
+    far = [str(q["n"]) for q in J["questions"] if q["state"] == "draft" and q.get("far")]
+    if want is None and far:
+        print(f"Matched by meaning and not approved: {' '.join(far)}. Once someone has seen that each source fits, approve them by number")
     print(count(J))
 
 
@@ -1427,6 +1482,9 @@ def export(o):
     print(f"Wrote {out}\n{many(len(L), 'answer')} in it" + (", read back and matching. Everything else in their file is as it was" if J["kind"] != "list" else ""))
     if o.draft and any(q["state"] != "approved" for q in L):
         print(f"DRAFT: {sum(q['state'] != 'approved' for q in L)} not approved by anyone. Don't send this one")
+    bare = [f"#{q['n']}" for q in L if q.get("choice") and q.get("text") and not q.get("pick")]
+    if bare:
+        print(f"WORDS BUT NO PICK: {', '.join(bare)}. If they insist on every cell, ask the user what to put")
     if left:
         print(f"LEFT BLANK: {', '.join('#' + str(n) for n in left)}")
     for x, y, why in uv:
@@ -1527,15 +1585,15 @@ def main(argv=None):
         for a, kw in args:
             x.add_argument(*([a] if isinstance(a, str) else a), **kw)
 
-    M = ("--map", dict(action="append"))
-    ON = ("--on", dict(required=True))
-    BY = ("--by", {})
-    UN = ("--until", {})
-    LK = ("--look", dict(action="store_true"))
+    M = ("--map", dict(action="append", help='where things are: "Sheet:q=B,choice=C,text=D,id=A,rows=5-80"'))
+    ON = ("--on", dict(required=True, help="when it was true: 2026-01-31, or 2026-01 if only the month is known"))
+    BY = ("--by", dict(help="the person who says so"))
+    UN = ("--until", dict(help="last day it is true"))
+    LK = ("--look", dict(action="store_true", help="show what would happen, save nothing"))
     JOB = ("job", {})
-    AL = ("--alias", dict(action="append"))
-    OV = ("--over", dict(action="store_true"))
-    num = lambda d: ("--n", dict(type=int, default=d))
+    AL = ("--alias", dict(action="append", help="another name of this customer, to keep it out of other answers"))
+    OV = ("--over", dict(action="store_true", help="also change what is approved or was already filled in"))
+    num = lambda d: ("--n", dict(type=int, default=d, help=f"how many to show ({d})"))
     cmd("init", init, ("--name", dict(required=True)))
     cmd("config", config, ("key", dict(nargs="?")), ("value", dict(nargs="?", default="-")))
     cmd("look", look, ("file", {}), ("--sheet", {}), ("--row", dict(type=int, default=1)), num(25))
@@ -1548,8 +1606,8 @@ def main(argv=None):
     cmd("find", find, ("q", {}), num(6))
     cmd("list", list_)
     cmd("upkeep", upkeep, num(20))
-    cmd("open", open_job, ("file", {}), ("--customer", dict(required=True)), ("--due", {}), ("--name", {}), M, LK, AL, OV, num(12))
-    cmd("next", next_, JOB, num(8), ("--top", dict(type=int, default=4)), ("--only", dict(type=int, nargs="+")))
+    cmd("open", open_job, ("file", {}), ("--customer", dict(required=True)), ("--due", {}), ("--name", dict(help="what to call this job")), M, LK, AL, OV, ("--limit", dict(help='length limit for every answer: "300 char" or "200 word"')), num(60))
+    cmd("next", next_, JOB, num(8), ("--top", dict(type=int, default=4, help="sources shown per question (4)")), ("--only", dict(type=int, nargs="+")))
     cmd("fill", fill, JOB, ("file", dict(nargs="?", default="-")), ("--same", dict(action="store_true")), OV)
     cmd("status", status, ("job", dict(nargs="?")))
     cmd("show", show, JOB, ("n", dict(nargs="*")))
@@ -1566,6 +1624,9 @@ def main(argv=None):
     except Bad as e:
         print(f"Not done: {e}", file=sys.stderr)
         return 1
+    except BrokenPipeError:  # the reader, such as head, had seen enough
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+        return 0
     except FileNotFoundError as e:
         print(f"Not done: there is no {e.filename}", file=sys.stderr)
         return 1

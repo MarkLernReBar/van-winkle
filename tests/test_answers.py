@@ -131,6 +131,67 @@ class Checks(Case):
         q = self.job("meridian")[self.of["2.4"]]
         self.assertEqual((q["options"], q["limit"], q["section"]), (["Yes", "No", "Partial", "N/A"], [200, "char"], "Data"))
 
+    def test_a_pick_only_where_it_makes_sense(self):
+        mild = {"options": ["Yes", "No", "Partial", "N/A"], "choice": [1, 3], "text": [1, 4]}
+        for s in ("What is your total headcount?", "Describe how access is revoked.", "In which country is it hosted?", "Following an outage, how long until it is back?", "List your subprocessors", "Once we cancel, when is data destroyed?", "Please list who has access"):
+            self.assertTrue(A.no_pick(dict(mild, q=s)), s)
+        for s in ("Do you know who has access?", "When staff leave, is access removed?", "Data is encrypted.", "Is there a plan, and what is it?", "What is your policy? Is it reviewed?", "The vendor shall state how it backs up"):
+            self.assertFalse(A.no_pick(dict(mild, q=s)), s)
+        self.assertFalse(A.no_pick(dict(mild, q="What is your tier?", options=["Gold", "Silver"])))
+        self.assertFalse(A.no_pick({"q": "What is it?", "options": ["Yes", "No"], "choice": [1, 3]}))
+
+    def test_part_known_part_asked(self):
+        n = self.of["2.4"]
+        self.fill("meridian", {"n": n, "pick": "Partial", "answer": self.book().items["A7"]["a"], "from": ["A7"], "ask": "Priya Nair", "why": "Who confirms it?"})
+        self.assertEqual(self.job("meridian")[n]["state"], "check")
+        self.assertIn("WAITING FOR Priya Nair", self.run_("status", "meridian"))
+        p = os.path.join(self.t, "s.xlsx")
+        self.run_("sheet", "meridian", "Priya Nair", "--out", p)
+        f = files.read(p)
+        self.assertIn("Still missing: Who confirms it?", f.sheets[0].get(5, 3))
+        s = f.sheets[0].name
+        with open(p, "wb") as o:
+            o.write(f.write({(s, 5, 4): "Yes", (s, 5, 5): "Data is deleted and Priya's team confirms it in writing."}))
+        self.run_("back", "meridian", p, "--by", "Priya Nair")
+        q = self.job("meridian")[n]
+        self.assertEqual((q["pick"], q["state"], q.get("who")), ("Yes", "draft", None))
+        self.assertNotIn("WAITING", self.run_("status", "meridian"))
+
+    def test_matched_by_meaning_is_shown_not_flagged(self):
+        n = self.of["1.1"]
+        x = self.book().items["A4"]
+        self.fill("meridian", {"n": n, "pick": "Yes", "answer": x["a"], "from": ["A4"]})
+        self.assertEqual(self.job("meridian")[n]["state"], "draft")
+        t = self.run_("status", "meridian")
+        self.assertIn("MATCHED BY MEANING", t)
+        self.assertIn(x["q"][:30], t)
+        self.assertIn(f"not approved: {n}.", self.run_("approve", "meridian", "--clean", "--by", "Sam"))
+        self.assertEqual(self.job("meridian")[n]["state"], "draft")
+
+    def test_the_heading_names_the_picks(self):
+        self.assertEqual(A.heading_picks("Response (Yes / No / Partial)"), ["Yes", "No", "Partial"])
+        self.assertEqual(A.heading_picks("Yes/No/N/A"), ["Yes", "No", "N/A"])
+        self.assertEqual(A.heading_picks("Answer"), [])
+        p = os.path.join(self.t, "h.csv")
+        with open(p, "w") as f:
+            f.write("Ref,Question,Yes / No / Partial,Comments\n" + "".join(f"B{i},{q},,\n" for i, q in enumerate(["When was the company founded?", "Do you review access monthly?", "Is data encrypted?", "Do you have an office in Zed County?"], 1)) + "Comments may not exceed 300 characters,,,\n")
+        self.assertIn("300 char", self.run_("open", p, "--customer", "Zed County", "--name", "z", "--look"))
+        self.run_("open", p, "--customer", "Zed County", "--name", "z", "--limit", "300 char")
+        J = self.job("z")
+        self.assertEqual((J[2]["hint"], J[2]["limit"]), (["Yes", "No", "Partial"], [300, "char"]))
+        t = self.run_("next", "z")
+        self.assertIn("Yes / No / Partial, or leave it out", t)
+        self.run_("fill", "z", stdin=json.dumps([{"n": 2, "pick": "No", "answer": "Access is reviewed every quarter, not monthly.", "from": ["A3"]}, {"n": 4, "ask": "Luis", "why": "Is there an office in Zed County, or one Harbor uses?"}]))
+        self.assertIn("monthly", self.run_("fill", "z", stdin=json.dumps([{"n": 2, "pick": "Yes", "answer": "Access is reviewed monthly.", "from": ["A3"]}]), ok=False))
+        q = os.path.join(self.t, "l.xlsx")
+        self.run_("sheet", "z", "Luis", "--out", q)
+        s = files.read(q).sheets[0]
+        self.assertEqual(s.get(5, 3), "Is there an office in Zed County, or one another customer uses?")
+        self.assertEqual(s.options(5, 4), ["Yes", "No", "Partial"])
+
+    def test_month_alone(self):
+        self.assertEqual(A.day("2026-06"), "2026-06-01")
+
     def test_same_words_only(self):
         self.run_("fill", "meridian", "--same")
         got = [q["id"] for q in self.job("meridian").values() if q["state"] == "draft"]
@@ -156,7 +217,8 @@ class Checks(Case):
         self.fill("meridian", {"n": self.of["2.1"], "pick": "No", "answer": "Customer data is not encrypted.", "from": ["A4"]}, {"n": self.of["3.1"], "pick": "Yes", "answer": "Yes.", "from": ["A3"]})
         J = self.job("meridian")
         self.assertIn("said yes", J[self.of["2.1"]]["flags"][0])
-        self.assertIn("something else", J[self.of["3.1"]]["flags"][0])
+        self.assertTrue(J[self.of["3.1"]]["far"])
+        self.assertNotIn("flags", J[self.of["3.1"]])
 
     def test_wording_of_facts(self):
         ok = [("99.90% uptime", "uptime of 99.9%"), ("4 hours", "four hours"), ("30-day", "30 days"), ("quarterly", "every quarter"), ("$5M", "$5M of cover"), ("TLS 1.2", "TLS 1.2+"), ("24/7", "24x7"), ("5,000 people", "5000 people")]

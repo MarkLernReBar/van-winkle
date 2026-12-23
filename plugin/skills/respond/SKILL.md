@@ -10,7 +10,7 @@ description: >
 
 # Respond
 
-`V` is `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/answers.py" --dir <folder with vanwinkle.json>`. No such folder? Use the start skill, quickly.
+`V` is `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/answers.py" --dir <folder with vanwinkle.json>`. No such folder? Use the start skill, only its steps 1 to 5, then come back here.
 
 An answer here ends up in a contract. So: **an answer comes from the library, a document or a named person. Never from what companies like this usually do, and never from what the question hopes to hear.** A blank with a name next to it is a good result. A confident guess is the worst one.
 
@@ -23,7 +23,7 @@ For an RFP, read the whole document first and tell the user, briefly: the deadli
 ## 2. Open it
 
 `V open file.xlsx --customer "Meridian Health" --due 2027-01-08 --look`, check that the questions and columns are right, then without `--look`. If not: `V look file.xlsx`, then `--map "Sheet:q=B,choice=C,text=D,id=A,rows=5-80"` (`choice` is the Yes/No or dropdown column, `text` the explanation).
-Compare the count with what you can see in the file. A question nobody noticed is the one that loses the deal. Say which tabs were not taken.
+Compare the count with what you can see in the file. A question nobody noticed is the one that loses the deal. Say which tabs were not taken. `THEIR RULE` is a length limit written in the document: `--limit "300 char"` enforces it.
 
 A PDF, a web portal or pasted text: write the questions to a .json file, `[{"id": "1.1", "section": "Access", "q": "...", "options": ["Yes", "No"], "limit": [500, "char"]}]`, word for word and all of them, and open that. The result comes out as a Word file or a CSV to paste from.
 
@@ -43,10 +43,12 @@ A PDF, a web portal or pasted text: write the questions to a .json file, `[{"id"
 - **Read the question, not the resemblance.** "Inside the US" and "outside the US" look alike and need opposite picks. `CAREFUL` marks some of these, not all. LOOSE hits usually have nothing to do with it.
 - **The search only knows words.** Where it says NO GOOD MATCH IN WORDS, go down the library's own list of questions and match by meaning: "state your headcount" is "how many employees do you have". Then `V find` that one for the full answer. Only when nothing there means the same is it a gap.
 - **Answer the question that was asked, first**, then the detail. Fit the wording to it. Leave out what they didn't ask, especially anything that invites another question.
-- **Every part of it.** "Describe your backup process, frequency and testing" is three questions. If the source covers two, answer two and put the third in `note`, or `ask`.
+- **Every part of it.** "Describe your backup process, frequency and testing" is three questions. If the source covers two, answer two and `ask` for the third.
 - **They ask for more than you do** (24 hours when the policy says 72): say what is true, pick Partial or No, and put the gap in `note`. Never agree to their number.
 - **A No is an answer**, when a source says no. Say what is done instead only if a source says that too. Silence in the library isn't a No: `ask`.
 - `ask` names one person from `people` who would know, and `why` is the exact thing they need to say. If nobody fits, use "nobody yet" and ask the user who.
+- **Part known, part not?** Draft what a source covers and add `ask` and `why` to the same entry. If the pick is the unknown part, choose the one a source supports today, usually Partial. The draft is kept, and the missing part goes on that person's sheet.
+- **A Yes/No column beside "How many staff do you have?"** Leave `pick` out where `next` says you may. Don't put N/A next to a real answer.
 - `more` fills the other columns `next` lists as "also", such as an evidence link or who owns a control. Only with what the user or a source gave you: never make up a link.
 - `{customer}` in an answer becomes this customer's name.
 
@@ -64,9 +66,10 @@ When they answer in words: `V add --q "the question" --a "what they said" --pick
 
 ## 5. Have them approve
 
-Show the user, in this order: contradictions, everything under LOOK AT, then a line on the rest. `V view <job>` makes a page to go through. The page shows other customers' names: it is for their team, never for this customer.
+Show the user, in this order: contradictions, everything under LOOK AT, then what was MATCHED BY MEANING, each with the question its source really answered, then a line on the rest. `V view <job>` makes a page to go through. The page shows other customers' names: it is for their team, never for this customer.
 
-Approval is a person's: `V approve <job> 4 9 12 --by "Sam Ortiz"`, or `--clean` for every draft with nothing to look at. Run it only after the user has said yes to those, never on your own because the deadline is near. If the person who approves isn't here, `V sheet <job> "Sam Ortiz" --review` makes them a file with a Yes, Changed or No beside every draft, and `V back` takes it in, approvals included. Someone who says "looks good" to the clean ones hasn't approved the flagged ones: name them.
+Approval is a person's: `V approve <job> 4 9 12 --by "Sam Ortiz"`, or `--clean` for every draft with nothing to look at (it leaves out those matched by meaning, which go by number). Run it only after the user has said yes to those, never on your own because the deadline is near. If the person who approves isn't here, `V sheet <job> "Sam Ortiz" --review` makes them a file with a Yes, Changed or No beside every draft, and `V back` takes it in, approvals included. If the user is away, stop with everything as drafts, make the sheets, and leave them the list to approve.
+Someone who says "looks good" to the clean ones hasn't approved the flagged ones: name them.
 
 ## 6. Send it back
 
