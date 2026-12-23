@@ -1,0 +1,6 @@
+{
+  "name": "van-winkle",
+  "owner": {"name": "Mark Lerner"},
+  "description": "Answers RFPs and security questionnaires from what you have already said. Free.",
+  "plugins": [{"name": "van-winkle", "source": "./plugin", "description": "Answers RFPs and security questionnaires from what you have already said, in the customer's own file. Free."}]
+}

@@ -1,0 +1,590 @@
+"""Reads questionnaires out of Excel, Word and CSV files, and writes answers back into the same file.
+
+Every file becomes sheets of cells. A Word table is a sheet; the running text of a Word file is one more
+sheet, with each paragraph in column A and whatever follows a question in column B.
+Writing changes only the cells it is given: the rest of the file is copied byte for byte."""
+import csv, io, re, zipfile
+from datetime import datetime, timedelta
+from xml.parsers import expat
+from xml.sax.saxutils import escape
+
+LIMIT = 120 * 1024 * 1024
+
+
+class Bad(Exception):
+    pass
+
+
+def col(s):
+    n = 0
+    for c in s:
+        n = n * 26 + ord(c) - 64
+    return n
+
+
+def letter(n):
+    s = ""
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def ref(s):
+    m = re.fullmatch(r"\$?([A-Z]{1,3})\$?(\d+)", s.strip().upper())
+    if not m:
+        raise Bad(f"'{s}' is not a cell")
+    return int(m[2]), col(m[1])
+
+
+def area(s):
+    a, _, b = s.replace("$", "").partition(":")
+    if re.fullmatch(r"[A-Za-z]+", a):
+        return 1, col(a.upper()), 1048576, col((b or a).upper())
+    r1, c1 = ref(a)
+    r2, c2 = ref(b or a)
+    return r1, c1, r2, c2
+
+
+# --- XML, with the place of every element in the file ---
+
+class Node:
+    __slots__ = ("tag", "pre", "at", "a", "inner", "close", "b", "kids", "text", "up")
+
+    def all(self, *tags):
+        for k in self.kids:
+            if k.tag in tags:
+                yield k
+            yield from k.all(*tags)
+
+    def kid(self, tag):
+        return next((k for k in self.kids if k.tag == tag), None)
+
+
+def tree(data):
+    """a..b is the whole element, inner..close what is inside it, all in bytes."""
+    if b"<!DOCTYPE" in data[:2000]:
+        raise Bad("this file declares its own document type, which Office files never do. Not opened")
+    p = expat.ParserCreate()
+    p.buffer_text = True
+    top = Node()
+    top.tag, top.kids, top.text, top.pre, top.at, top.up = "", [], "", "", {}, None
+    stack = [top]
+
+    def start(name, at):
+        n = Node()
+        n.pre, _, n.tag = name.rpartition(":")
+        n.pre += ":" if n.pre else ""
+        n.at, n.kids, n.text, n.up = at, [], "", stack[-1]
+        i = n.a = p.CurrentByteIndex
+        quote = 0
+        while True:
+            c = data[i]
+            if quote:
+                quote = 0 if c == quote else quote
+            elif c in (34, 39):
+                quote = c
+            elif c == 62:
+                break
+            i += 1
+        n.inner = i + 1
+        n.close = n.b = n.inner if data[i - 1] == 47 else -1
+        stack[-1].kids.append(n)
+        stack.append(n)
+
+    def end(name):
+        n = stack.pop()
+        if n.b < 0:
+            n.close = p.CurrentByteIndex
+            n.b = data.index(b">", n.close) + 1
+
+    def chars(s):
+        stack[-1].text += s
+
+    p.StartElementHandler, p.EndElementHandler, p.CharacterDataHandler = start, end, chars
+    try:
+        p.Parse(data, True)
+    except expat.ExpatError as e:
+        raise Bad(f"part of the file is damaged: {e}")
+    return top
+
+
+def splice(data, edits):
+    out, last = [], 0
+    for a, b, new in sorted(edits, key=lambda e: (e[0], e[1])):
+        if a < last:
+            raise Bad("two answers landed on the same place")
+        out += [data[last:a], new.encode("utf-8")]
+        last = b
+    return b"".join(out + [data[last:]])
+
+
+def clean(s):
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", "", str(s).replace("\r\n", "\n").replace("\r", "\n"))
+
+
+class Sheet:
+    def __init__(self, name, hidden=False):
+        self.name, self.hidden = name, hidden
+        self.cells, self.lists, self.merged, self.formulas = {}, [], [], set()
+
+    def get(self, r, c):
+        return self.cells.get((r, c), "")
+
+    def options(self, r, c):
+        for (r1, c1, r2, c2), o in self.lists:
+            if r1 <= r <= r2 and c1 <= c <= c2:
+                return o
+        return None
+
+    def home(self, r, c):
+        for r1, c1, r2, c2 in self.merged:
+            if r1 <= r <= r2 and c1 <= c <= c2:
+                return r1, c1
+        return r, c
+
+    def size(self):
+        return max((r for r, c in self.cells), default=0), max((c for r, c in self.cells), default=0)
+
+
+class Office:
+    def __init__(self, data):
+        if data[:4] == b"\xd0\xcf\x11\xe0":
+            raise Bad("this is an old .xls or .doc file, or one locked with a password. Save it as .xlsx or .docx without a password")
+        try:
+            self.zip = zipfile.ZipFile(io.BytesIO(data))
+            self.names = set(self.zip.namelist())
+        except zipfile.BadZipFile:
+            raise Bad("not an Excel or Word file, or it is damaged")
+        if sum(i.file_size for i in self.zip.infolist()) > LIMIT:
+            raise Bad("too big to open safely")
+
+    def part(self, name):
+        try:
+            d = self.zip.read(name)
+        except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as e:
+            raise Bad(f"part of the file can't be read: {e}")
+        if d[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            d = re.sub(r'encoding="[^"]*"', 'encoding="UTF-8"', d.decode("utf-16"), count=1).encode()
+        return d
+
+    def rels(self, name):
+        folder, _, f = name.rpartition("/")
+        p = f"{folder}/_rels/{f}.rels"
+        if p not in self.names:
+            return {}
+        out = {}
+        for r in tree(self.part(p)).all("Relationship"):
+            t = r.at.get("Target", "")
+            path = t[1:] if t.startswith("/") else f"{folder}/{t}"
+            while "/../" in path:
+                path = re.sub(r"[^/]+/\.\./", "", path, count=1)
+            out[r.at["Id"]] = path
+        return out
+
+    def save(self, changed):
+        o = io.BytesIO()
+        with zipfile.ZipFile(o, "w", zipfile.ZIP_DEFLATED) as z:
+            for i in self.zip.infolist():
+                z.writestr(i, changed.get(i.filename) or self.zip.read(i.filename), compress_type=i.compress_type)
+        return o.getvalue()
+
+
+class Excel(Office):
+    kind = "excel"
+
+    def __init__(self, data):
+        super().__init__(data)
+        if "xl/workbook.xml" not in self.names:
+            raise Bad("not an Excel workbook")
+        book = tree(self.part("xl/workbook.xml"))
+        rel = self.rels("xl/workbook.xml")
+        self.epoch = datetime(1904, 1, 1) if any(p.at.get("date1904") in ("1", "true") for p in book.all("workbookPr")) else datetime(1899, 12, 30)
+        self.strings = []
+        s = next((v for v in rel.values() if v.endswith("sharedStrings.xml")), None)
+        if s in self.names:
+            self.strings = [self._text(x) for x in tree(self.part(s)).all("si")]
+        self._formats(next((v for v in rel.values() if v.endswith("styles.xml")), None))
+        self.sheets, self.paths, self.trees = [], {}, {}
+        for x in book.all("sheet"):
+            path = rel.get(next((v for k, v in x.at.items() if k.endswith(":id") or k == "id"), None))
+            if path not in self.names or "worksheet" not in path:
+                continue
+            sh = Sheet(x.at["name"], x.at.get("state", "visible") != "visible")
+            self.paths[sh.name] = path
+            self._cells(sh, self.part(path))
+            self.sheets.append(sh)
+        names = {d.at.get("name", "").lower(): d.text for d in book.all("definedName")}
+        for sh in self.sheets:
+            self._lists(sh, names)
+        self.trees = {}
+
+    @staticmethod
+    def _text(n):
+        return "".join(t.text for t in n.all("t") if t.up.tag != "rPh")
+
+    def _formats(self, path):
+        self.fmt = []
+        if path not in self.names:
+            return
+        t = tree(self.part(path))
+        own = {n.at.get("numFmtId"): n.at.get("formatCode", "") for n in t.all("numFmt")}
+        for g in t.all("cellXfs"):
+            for x in g.kids:
+                i = x.at.get("numFmtId", "0")
+                code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", own.get(i, ""))
+                self.fmt.append("date" if i.isdigit() and 14 <= int(i) <= 17 or i == "22" or re.search(r"[yd]", code, re.I) else "percent" if i in ("9", "10") or "%" in code else "")
+
+    def _value(self, c):
+        t, v = c.at.get("t", "n"), c.kid("v")
+        if t == "inlineStr":
+            return self._text(c)
+        if v is None or not v.text:
+            return ""
+        if t == "s":
+            i = int(v.text)
+            return self.strings[i] if i < len(self.strings) else ""
+        if t == "b":
+            return "TRUE" if v.text == "1" else "FALSE"
+        if t != "n":
+            return v.text
+        try:
+            f = float(v.text)
+            s = int(c.at.get("s", 0))
+            how = self.fmt[s] if s < len(self.fmt) else ""
+            if how == "date" and 0 < f < 2958466:
+                return (self.epoch + timedelta(f)).strftime("%Y-%m-%d")
+            if how == "percent":
+                return f"{round(f * 100, 6):g}%"
+            return str(int(f)) if f.is_integer() and abs(f) < 1e15 else f"{f:.12g}"
+        except (ValueError, OverflowError):
+            return v.text
+
+    def _cells(self, sh, data):
+        t = self.trees[sh.name] = tree(data)
+        r = 0
+        for row in t.all("row"):
+            r, c = int(row.at.get("r", r + 1)), 0
+            for x in row.kids:
+                if x.tag != "c":
+                    continue
+                c = ref(x.at["r"])[1] if "r" in x.at else c + 1
+                v = self._value(x).strip()
+                if v:
+                    sh.cells[r, c] = v
+                if x.kid("f") is not None:
+                    sh.formulas.add((r, c))
+        sh.merged = [area(m.at["ref"]) for m in t.all("mergeCell") if "ref" in m.at]
+
+    def _lists(self, sh, names):
+        for v in self.trees[sh.name].all("dataValidation"):
+            if v.at.get("type") != "list":
+                continue
+            f = next(v.all("formula1"), None)
+            f = "" if f is None else (f.text.strip() or "".join(k.text for k in f.all("f")).strip())
+            where = v.at.get("sqref") or " ".join(k.text for k in v.all("sqref"))
+            o = self._options(f, names, sh)
+            for a in where.split():
+                try:
+                    sh.lists.append((area(a), o))
+                except Bad:
+                    pass
+
+    def _options(self, f, names, sh):
+        """The choices in a dropdown, or [] when they can't be worked out."""
+        if f.startswith('"'):
+            return [x.strip() for x in f.strip('"').split(",") if x.strip()]
+        f = names.get(f.lower(), f)
+        m = re.fullmatch(r"(?:'((?:[^']|'')+)'|([^'!()]+))?!?(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)", f)
+        if not m:
+            return []
+        n = (m[1] or m[2] or "").replace("''", "'")
+        s = next((x for x in self.sheets if x.name == n), None) if n else sh
+        if not s:
+            return []
+        r1, c1, r2, c2 = area(m[3])
+        return [v for (r, c), v in sorted(s.cells.items()) if r1 <= r <= r2 and c1 <= c <= c2]
+
+    def write(self, answers):
+        """answers: {(sheet, row, column): text}. Returns the new file."""
+        changed = {}
+        by = {}
+        for (s, r, c), v in answers.items():
+            by.setdefault(s, {}).setdefault(r, {})[c] = clean(v)[:32767]
+        for s, rows in by.items():
+            sh = next(x for x in self.sheets if x.name == s)
+            data = self.part(self.paths[s])
+            t = tree(data)
+            body = next(t.all("sheetData"))
+            p, edits, have, r = body.pre, [], {}, 0
+            for row in body.kids:
+                if row.tag == "row":
+                    r = int(row.at.get("r", r + 1))
+                    have[r] = row
+
+            def cell(r, c, v, style=None):
+                st = f' s="{style}"' if style else ""
+                o = sh.options(r, c)
+                if o and v in o and re.fullmatch(r"-?(0|[1-9]\d{0,14})(\.\d+)?", v):
+                    return f'<{p}c r="{letter(c)}{r}"{st}><{p}v>{v}</{p}v></{p}c>'
+                return f'<{p}c r="{letter(c)}{r}"{st} t="inlineStr"><{p}is><{p}t xml:space="preserve">{escape(v)}</{p}t></{p}is></{p}c>'
+
+            fresh = []
+            for r, vals in sorted(rows.items()):
+                for c in vals:
+                    if (r, c) in sh.formulas:
+                        raise Bad(f"{s} {letter(c)}{r} holds a formula, so no answer was written over it")
+                row = have.get(r)
+                if row is None:
+                    fresh.append((r, f'<{p}row r="{r}">' + "".join(cell(r, c, v) for c, v in sorted(vals.items())) + f"</{p}row>"))
+                    continue
+                left, c = dict(vals), 0
+                tag = data[row.a:row.inner].decode()
+                tag = re.sub(r'\sspans="[^"]*"', "", tag)
+                if row.at.get("customHeight") not in ("1", "true"):
+                    tag = re.sub(r'\sht="[^"]*"', "", tag)  # let the row grow to fit the answer
+                add = []
+                for x in row.kids:
+                    if x.tag != "c":
+                        continue
+                    c = ref(x.at["r"])[1] if "r" in x.at else c + 1
+                    for k in sorted(k for k in left if k < c):
+                        add.append((x.a, x.a, cell(r, k, left.pop(k))))
+                    if c in left:
+                        add.append((x.a, x.b, cell(r, c, left.pop(c), x.at.get("s"))))
+                rest = "".join(cell(r, k, v) for k, v in sorted(left.items()))
+                if row.b == row.inner:
+                    edits.append((row.a, row.b, tag.rstrip("/> ") + ">" + rest + f"</{p}row>"))
+                else:
+                    edits += [(row.a, row.inner, tag)] + merge(add) + ([(row.close, row.close, rest)] if rest else [])
+            if fresh and body.b == body.inner:
+                edits.append((body.a, body.b, f"<{p}sheetData>" + "".join(x for _, x in fresh) + f"</{p}sheetData>"))
+            else:
+                spots = {}
+                for r, x in fresh:
+                    n = min((k for k in have if k > r), default=None)
+                    a = have[n].a if n else body.close
+                    spots[a] = spots.get(a, "") + x
+                for a, x in spots.items():
+                    edits.append((a, a, x))
+            changed[self.paths[s]] = splice(data, edits)
+        return self.save(changed)
+
+
+def merge(edits):
+    """Insertions at the same spot become one, ahead of a replacement there."""
+    out = {}
+    for a, b, x in edits:
+        out.setdefault((a, b), []).append(x)
+    return [(a, b, "".join(x)) for (a, b), x in out.items()]
+
+
+PLACEHOLDER = re.compile(r"\W*((click|tap)( or tap)?( here)? to (enter|add)( text| response)?.*|(enter|insert|add|type|your|vendor|supplier|bidder|proposer|respondent)('s)?( your)?( text| response| answer)?( here| goes here)?|response|answer|tbd|text here)?\W*", re.I)
+ASKS = re.compile(r"^\W*(\(?[0-9A-Za-z]{1,4}([.)]\w{0,3})*[.)]?\s+)?(please|describe|explain|provide|list|detail|confirm|state|outline|identify|indicate|specify|attach|demonstrate|summari[sz]e|give|tell us)\b", re.I)
+
+
+def asks(s):
+    return len(s.split()) >= 3 and (s.rstrip(" .)*:").endswith("?") or bool(re.search(r"\?(\s|$)", s)) or bool(ASKS.match(s)))
+
+
+class Word(Office):
+    kind = "word"
+
+    def __init__(self, data):
+        super().__init__(data)
+        if "word/document.xml" not in self.names:
+            raise Bad("not a Word document")
+        self.data = self.part("word/document.xml")
+        body = next(tree(self.data).all("body"))
+        styles = {}
+        if "word/styles.xml" in self.names:
+            for s in tree(self.part("word/styles.xml")).all("style"):
+                n = s.kid("name")
+                styles[s.at.get("w:styleId")] = (n.at.get("w:val", "") if n else "").lower()
+        self.sheets, self.spots, self.paras = [], {}, []
+        self._walk(body, styles)
+        t = Sheet("Text")
+        t.headings = set()
+        for i, (n, text, head) in enumerate(self.paras, 1):
+            if not text:
+                continue
+            t.cells[i, 1] = text
+            if head:
+                t.headings.add(i)
+                continue
+            if asks(text):
+                after = []
+                for _, x, h in self.paras[i:]:
+                    if h or asks(x):
+                        break
+                    if x and not PLACEHOLDER.fullmatch(x):
+                        after.append(x)
+                if after:
+                    t.cells[i, 2] = "\n".join(after)
+        if t.cells:
+            self.sheets.append(t)
+
+    @staticmethod
+    def _text(n):
+        out = []
+
+        def go(x):
+            for k in x.kids:
+                if k.tag == "t":
+                    out.append(k.text)
+                elif k.tag == "sym" or k.tag == "tab":
+                    out.append(" ")
+                elif k.tag in ("br", "cr"):
+                    out.append("\n")
+                elif k.tag in ("del", "Fallback", "txbxContent"):
+                    continue
+                else:
+                    go(k)
+                if k.tag == "p":
+                    out.append("\n")
+        go(n)
+        return "".join(out).strip()
+
+    def _walk(self, n, styles):
+        for k in n.kids:
+            if k.tag == "p":
+                st = next((x.at.get("w:val") for x in k.all("pStyle")), "")
+                name = styles.get(st, str(st).lower())
+                self.paras.append((k, self._text(k), name.startswith(("heading", "title", "subtitle"))))
+            elif k.tag == "tbl":
+                sh = Sheet(f"Table {len(self.spots) + 1}")
+                sh.under = next((t for _, t, h in reversed(self.paras) if h and t), "")
+                self.spots[sh.name] = {}
+                rows = [x for y in k.kids for x in ([y] if y.tag == "tr" else y.all("tr") if y.tag in ("sdt", "ins") else [])]
+                for r, row in enumerate(rows, 1):
+                    c = 1
+                    for x in row.kids:
+                        for tc in [x] if x.tag == "tc" else x.all("tc") if x.tag == "sdt" else []:
+                            sh.cells[r, c] = self._text(tc)
+                            self.spots[sh.name][r, c] = tc
+                            w = next((g.at.get("w:val", "1") for g in tc.all("gridSpan")), "1")
+                            c += int(w) if w.isdigit() else 1
+                    sh.cells = {q: v for q, v in sh.cells.items() if v}
+                self.sheets.append(sh)
+            elif k.tag in ("sdt", "sdtContent", "ins", "customXml", "smartTag"):
+                self._walk(k, styles)
+
+    def write(self, answers):
+        edits, d = [], self.data
+        raw = lambda n: d[n.a:n.b].decode() if n is not None else ""
+
+        def runs(v, p, rpr):
+            return f"<{p}r>{rpr}" + f"<{p}br/>".join(f'<{p}t xml:space="preserve">{escape(x)}</{p}t>' for x in v.split("\n")) + f"</{p}r>"
+
+        for (s, r, c), v in answers.items():
+            v = clean(v)
+            if s == "Text":
+                q = self.paras[r - 1][0]
+                p = q.pre
+                nxt = self.paras[r] if r < len(self.paras) else None
+                if nxt and not nxt[2] and PLACEHOLDER.fullmatch(nxt[1]) and nxt[0].up is q.up and not any(nxt[0].all("sectPr", "drawing", "pict", "br")):
+                    n = nxt[0]
+                    ppr = raw(n.kid("pPr"))
+                    run = next(n.all("r"), None)
+                    edits.append((n.a, n.b, f"<{p}p>{ppr}" + runs(v, p, plain(raw(run.kid("rPr"))) if run else self._look(q, raw)) + f"</{p}p>"))
+                    continue
+                edits.append((q.b, q.b, f"<{p}p>" + runs(v, p, self._look(q, raw)) + f"</{p}p>"))
+                continue
+            tc = self.spots[s][r, c]
+            p, first = tc.pre, next(tc.all("p"), None)
+            ppr = raw(first.kid("pPr")) if first is not None else ""
+            run = next(first.all("r"), None) if first is not None else None
+            rpr = raw(run.kid("rPr")) if run else ""
+            if not rpr and first is not None and first.kid("pPr") is not None:
+                rpr = raw(first.kid("pPr").kid("rPr"))
+            a = tc.kid("tcPr").b if tc.kid("tcPr") is not None else tc.inner
+            edits.append((a, tc.close, f"<{p}p>{ppr}" + runs(v, p, plain(rpr)) + f"</{p}p>"))
+        return self.save({"word/document.xml": splice(d, edits)})
+
+    def place(self, s, r, c):
+        return self.paras[r - 1][0].a if s == "Text" else self.spots[s][r, c].a
+
+    @staticmethod
+    def _look(q, raw):
+        r = next(q.all("r"), None)
+        return plain(re.sub(r"<\w+:(b|bCs|i|iCs|u|color|caps)(\s[^>]*)?/>", "", raw(r.kid("rPr")) if r else ""))
+
+
+def plain(rpr):
+    """The look of the text, without the grey style Word gives a placeholder."""
+    return re.sub(r'<\w+:rStyle\s[^>]*(Placeholder)[^>]*/>|<\w+:(color|i|iCs)(\s[^>]*)?/>', "", rpr)
+
+
+class Csv:
+    kind = "csv"
+
+    def __init__(self, data):
+        for self.enc in ("utf-8-sig", "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "cp1252", "latin-1"):
+            try:
+                text = data.decode(self.enc)
+                break
+            except UnicodeDecodeError:
+                pass
+        self.enc = "utf-8" if self.enc == "utf-8-sig" and data[:3] != b"\xef\xbb\xbf" else self.enc
+        try:
+            self.d = csv.Sniffer().sniff(text[:8000], ",;\t|")
+            self.d.doublequote = True
+        except csv.Error:
+            self.d = csv.excel
+        self.rows = list(csv.reader(io.StringIO(text, newline=""), self.d))
+        s = Sheet("Sheet")
+        s.cells = {(r, c): v.strip() for r, row in enumerate(self.rows, 1) for c, v in enumerate(row, 1) if v.strip()}
+        self.sheets = [s]
+
+    def write(self, answers):
+        rows = [list(r) for r in self.rows]
+        for (_, r, c), v in answers.items():
+            rows[r - 1] += [""] * (c - len(rows[r - 1]))
+            rows[r - 1][c - 1] = ("'" + v) if re.match(r"[=+@]|-\D", v) else v
+        o = io.StringIO(newline="")
+        csv.writer(o, self.d).writerows(rows)
+        return o.getvalue().encode(self.enc if self.enc != "cp1252" else "utf-8-sig")
+
+
+def read(path):
+    with open(path, "rb") as f:
+        data = f.read(LIMIT + 1)
+    if len(data) > LIMIT:
+        raise Bad("too big to open safely")
+    ext = path.lower().rpartition(".")[2]
+    if ext in ("csv", "tsv"):
+        return Csv(data)
+    if ext in ("xlsx", "xlsm", "xltx"):
+        return Excel(data)
+    if ext in ("docx", "docm", "dotx"):
+        return Word(data)
+    if ext in ("xls", "doc"):
+        raise Bad(f"save this .{ext} file as .{ext}x first")
+    return None
+
+
+def document(title, parts):
+    """A plain Word file from nothing. parts: (kind, text), kind is h, q or p."""
+    W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+
+    def p(k, s):
+        t = "<w:br/>".join(f'<w:t xml:space="preserve">{escape(x)}</w:t>' for x in clean(s).split("\n"))
+        st = {"t": "Title", "h": "Heading1", "q": "Heading2"}.get(k)
+        return "<w:p>" + (f'<w:pPr><w:pStyle w:val="{st}"/></w:pPr>' if st else "") + f"<w:r>{t}</w:r></w:p>"
+
+    def style(i, n, size, more="", gap=120):
+        return f'<w:style w:type="paragraph" w:styleId="{i}"><w:name w:val="{n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="{gap * 2}" w:after="{gap}"/>{more}</w:pPr><w:rPr><w:b/><w:sz w:val="{size}"/></w:rPr></w:style>'
+
+    files = {
+        "[Content_Types].xml": f'{head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>',
+        "_rels/.rels": f'{head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+        "word/_rels/document.xml.rels": f'{head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+        "word/styles.xml": f'{head}<w:styles {W}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>' + style("Title", "Title", 44) + style("Heading1", "heading 1", 30, '<w:outlineLvl w:val="0"/>') + style("Heading2", "heading 2", 23, '<w:outlineLvl w:val="1"/>', 80) + "</w:styles>",
+        "word/document.xml": f"{head}<w:document {W}><w:body>" + p("t", title) + "".join(p(k, s) for k, s in parts) + '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>',
+    }
+    o = io.BytesIO()
+    with zipfile.ZipFile(o, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, x in files.items():
+            z.writestr(n, x)
+    return o.getvalue()
