@@ -1,8 +1,8 @@
 /* The look shared by every page. Night: the band on top. Paper: where the work is. Ember: only what needs you.
    Typefaces: Libre Caslon Condensed and Instrument Sans, both under the SIL Open Font License 1.1. */
-:root{color-scheme:light;--night:#0f0b18;--night2:#1f1830;--bone:#f1edf7;--mist:#aaa1bd;--seam:#372d4d;--ember:#ff7f45;
+:root{color-scheme:light;--night:#0b1118;--night2:#17222d;--bone:#f2efe8;--mist:#9fb0bf;--seam:#2a3b4a;--ember:#f3b562;
 --bg:#f8f7fb;--raise:#fff;--sunk:#efecf5;--ink:#1c1628;--dim:#665e78;--line:#dfdae8;--edge:#8d84a0;--hot:#b43c0b;--good:#0d7a6c;--s1:#6a4fb3;--s2:#e2571f;--s3:#12988a;
---display:"Winkle Display","Iowan Old Style",Georgia,serif;--text:"Winkle Text",system-ui,-apple-system,"Segoe UI",sans-serif;--r:7px;--mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 150'%3E%3Cpath d='M20 84Q200 -30 380 84' fill='none' stroke='%23aaa1bd' stroke-width='3' stroke-linecap='round'/%3E%3Cpath d='M20 84Q200 58 380 84Q200 124 20 84Z' fill='%23ff7f45'/%3E%3C/svg%3E")}
+--display:"Winkle Display","Iowan Old Style",Georgia,serif;--text:"Winkle Text",system-ui,-apple-system,"Segoe UI",sans-serif;--r:7px;--mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 254'%3E%3Crect x='105' y='0' width='150' height='38' rx='5' fill='%232f4254'/%3E%3Crect x='37' y='54' width='286' height='38' rx='5' fill='%232f4254'/%3E%3Crect x='0' y='108' width='360' height='38' rx='5' fill='%23f3b562'/%3E%3Crect x='37' y='162' width='286' height='38' rx='5' fill='%232f4254'/%3E%3Crect x='105' y='216' width='150' height='38' rx='5' fill='%232f4254'/%3E%3C/svg%3E")}
 @media(prefers-color-scheme:dark){:root:where(:not([data-theme=light])){color-scheme:dark;--bg:#17121f;--raise:#211a2e;--sunk:#1f192b;--ink:#eeeaf5;--dim:#a79eb9;--line:#322a42;--edge:#756b8a;--hot:#ff9466;--good:#4cc4b2;--s1:#9a82e6;--s2:#ec6a35;--s3:#1fa595}}
 :root[data-theme=dark]{color-scheme:dark;--bg:#17121f;--raise:#211a2e;--sunk:#1f192b;--ink:#eeeaf5;--dim:#a79eb9;--line:#322a42;--edge:#756b8a;--hot:#ff9466;--good:#4cc4b2;--s1:#9a82e6;--s2:#ec6a35;--s3:#1fa595}
 *{box-sizing:border-box;min-width:0}
@@ -11,7 +11,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 h1,h2{font-family:var(--display);font-weight:500;margin:0;letter-spacing:-.006em;overflow-wrap:anywhere}
 h1{font-size:46px;line-height:1.02;text-wrap:balance}h2{font-size:23px;line-height:1.15}
 :focus-visible{outline:2px solid var(--hot);outline-offset:2px}.band :focus-visible,.nite :focus-visible{outline-color:var(--ember)}
-/* the band: night, with an eye just opening */
+/* the band: night, with the mark: rows of a sheet, one of them awake */
 .band{--pad:max(20px,(100% - 1200px)/2);position:relative;background:var(--mark) right var(--pad) center/150px auto no-repeat,var(--night);color:var(--bone);padding:34px calc(var(--pad) + 200px) 34px var(--pad)}
 .band small,.band .by{font:15px/1.4 var(--text);color:var(--mist);letter-spacing:0}
 /* night, floating above the page */
