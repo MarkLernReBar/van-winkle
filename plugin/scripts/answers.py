@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import files
 from files import Bad, letter
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 NOBODY = "nobody yet"
 
 
@@ -370,7 +370,7 @@ def named(text, customer):
 
 def disagree(x, y):
     a, b = lean(x.get("pick"), x.get("a")), lean(y.get("pick"), y.get("a"))
-    if a and b and a != b:
+    if {a, b} == {"yes", "no"}:  # "not applicable" is usually about a different part of the form
         return f"one says {a}, the other {b}"
     f, g = facts(x["a"]), facts(y["a"])
     f, g = [{k for k in s if k[0].isdigit() or k.startswith("every ")} for s in (f, g)]
@@ -411,7 +411,7 @@ def layout(s, forced=None):
             continue
         qs.sort(key=lambda c: (not re.search("question", s.get(r, c), re.I), -sum(map(files.asks, body[c])), -sum(map(len, body[c]))))
         q = qs[0]
-        rest = [c for c in cs if c != q and c not in ids and (c not in qs[1:] or MORE.search(cs[c]) and len(body[c]) < len(body[q]) / 3) and not OTHER.search(cs[c])]
+        rest = [c for c in cs if c != q and c not in ids and (c not in qs[1:] or c > q and MORE.search(cs[c]) and (re.search(r"\b(implementation|optional|recommended|your|vendor|csp|supplier)\b", cs[c], re.I) or len(body[c]) < len(body[q]) / 3)) and not OTHER.search(cs[c])]
         lists = [c for c in rest if any(s.options(k, c) for k in range(r + 1, R + 1))]
         ch = lists or [c for c in rest if C.search(cs[c])]
         tx = [c for c in rest if (A.search(cs[c]) or MORE.search(cs[c])) and c not in ch[:1]]
@@ -421,7 +421,15 @@ def layout(s, forced=None):
         if ch or tx:
             score = 2 * bool(tx) + bool(ch) + bool(ids)
             if not best or score > best[0]:
-                best = score, {"sure": True, "q": q, "text": tx[0] if tx else None, "choice": ch[0] if ch else None, "id": ids[0] if ids else None, "mixed": bool(lists) and not C.search(cs[ch[0]]), "rows": [r + 1, R]}
+                best = score, {"sure": True, "top": r, "q": q, "text": tx[0] if tx else None, "choice": ch[0] if ch else None, "id": ids[0] if ids else None, "mixed": bool(lists) and not C.search(cs[ch[0]]), "rows": [r + 1, R]}
+                first = next(k for k in range(1, r + 1) if s.get(k, (ch or tx)[0]) == cs[(ch or tx)[0]])
+                while ids and first > 1 and s.get(first, q) and re.fullmatch(r"\S*\d\S*", s.get(first, ids[0])):
+                    first -= 1
+                k = first
+                while ids and k > 1 and s.get(k - 1, q) and re.fullmatch(r"[A-Z]*[-.]?\d\S*", s.get(k - 1, ids[0])):
+                    k -= 1
+                first = k - 1 if k < first else first
+                best[1].update(rows=[first + 1, R])  # the same heading further up: a block of questions with fewer columns
     if best:
         return best[1]
     size = {c: [len(v) for (r, k), v in s.cells.items() if k == c and files.asks(v)] for c in range(1, W + 1)}
@@ -490,6 +498,21 @@ def rows(s, m):
         yield r, num, head, t
 
 
+def places(s, m, r):
+    """Where the pick and the words go on this row. Some forms change columns from block to block."""
+    text, choice = m.get("text"), m.get("choice")
+    if m.get("sure") and text and choice:
+        k = m["top"]
+        label, more = s.get(k, choice), s.get(k, text)
+        up = next((j for j in range(r - 1, 0, -1) if s.get(j, choice) == label), None)
+        if label and more and (up is None or not s.get(up, text)) and not s.get(r, text):
+            text = None  # nothing here is headed as the place for words
+    menu = bool(choice) and s.options(*s.home(r, choice)) is not None
+    if choice and not menu and (not text or m.get("mixed")):
+        return {"text": choice}
+    return {"text": text, "choice": choice}
+
+
 def mapping(specs, book):
     out = {}
     for s in specs or []:
@@ -516,6 +539,10 @@ def mapping(specs, book):
     return out
 
 
+def for_them(s):
+    return bool(re.search(r"\b(evaluation|evaluator|analyst|scoring|scorecard|internal|instructions?)\b", s.name, re.I))
+
+
 def survey(f, specs):
     forced = mapping(specs, f)
     out = []
@@ -523,7 +550,7 @@ def survey(f, specs):
         if s.name in forced:
             m = layout(s, forced[s.name]) if forced[s.name] else None
         else:
-            m = None if s.hidden or specs and any(v for v in forced.values()) else layout(s)
+            m = None if s.hidden or for_them(s) or specs and any(v for v in forced.values()) else layout(s)
         out.append((s, m, list(rows(s, m)) if m else []))
     if any(m and m.get("sure") for _, m, _ in out):  # a proper table of questions somewhere: a lone sentence elsewhere is an instruction
         out = [(s, None, []) if m and s.name != "Text" and s.name not in forced and not m.get("sure") and len(q) < 3 and not m["choice"] else (s, m, q) for s, m, q in out]
@@ -543,7 +570,7 @@ def report(plan):
             spare = [f'{letter(c)} "{short(s.get(m["rows"][0] - 1, c), 30)}"' for c in range(1, s.size()[1] + 1) if m["rows"][0] > 1 and s.get(m["rows"][0] - 1, c) and c not in (m["q"], m["text"], m["choice"], m["id"]) and letter(c) not in also]
             print(f"  {s.name}: {many(len(qs), 'question')} ({says(m)})" + ("".join(f'. Also ours to fill: {k} "{short(h, 40)}"' for k, h in also.items())) + (f". Not touched: {', '.join(spare)}" if spare and s.name != "Text" else ""))
         elif s.cells:
-            print(f"  {s.name}: no questions taken" + (" (hidden sheet)" if s.hidden else ""))
+            print(f"  {s.name}: no questions taken" + (" (hidden sheet)" if s.hidden else " (by its name, for the customer's own use)" if for_them(s) else ""))
 
 
 # --- commands: the library ---
@@ -595,6 +622,9 @@ def add_item(b, q, a, pick, source, on, **more):
     return "new", i, None
 
 
+POINTS = re.compile(r"\W*(?:(?:same as|see|refer to|as per|as in|please see|same as in)\s+(?:question |answer |item |#)?([A-Z&]{0,6}[-.]?\d[\w.\-]*?)|(?:same )?as above|see above|ditto)\W*", re.I)
+
+
 def learn(o):
     b = Book(o.dir)
     f = files.read(o.file)
@@ -608,8 +638,9 @@ def learn(o):
     got, blank = [], 0
     for s, m, qs in plan:
         for r, num, head, q in qs:
-            a = s.get(r + bool(m.get("below")), m["text"]) if m["text"] else ""
-            pick = s.get(r, m["choice"]) if m["choice"] else ""
+            at = places(s, m, r)
+            a = s.get(r + bool(m.get("below")), at["text"]) if at["text"] else ""
+            pick = s.get(r, at["choice"]) if at.get("choice") else ""
             if files.PLACEHOLDER.fullmatch(a):
                 a = ""
             if not a and not pick:
@@ -617,7 +648,23 @@ def learn(o):
                 continue
             if len(pick.split()) > 6 or not lean(pick) and s.options(r, m["choice"] or 0) is None and len(pick) > 12:  # words, not a pick
                 a, pick = "\n".join(x for x in (pick, a) if x), ""
-            got.append((q, a or pick, pick, head))
+            elif pick and not a and not lean(pick) and s.options(r, m["choice"] or 0) is None:
+                a, pick = pick, ""
+            got.append((q, a or pick, pick, head, num))
+    by_id, loose = {}, []
+    for k, (q, a, p, h, num) in enumerate(got):  # "Same as DOCU-01" means nothing once it is on its own
+        m = POINTS.fullmatch(a)
+        if m:
+            t = by_id.get((m[1] or "").lower()) if m[1] else (got[k - 1][1] if k else None)
+            if t:
+                a = t
+                got[k] = (q, a, p, h, num)
+        if POINTS.fullmatch(a) or re.search(r"\b(same as|as|see) (above|below)\b", a, re.I):
+            loose.append(q)
+        by_id[num.lower()] = a
+    got = [g[:4] for g in got]
+    if loose:
+        print(f"{many(len(loose), 'answer')} lean on another one (\"as above\"), so they won't make sense alone: " + "; ".join(short(q, 50) for q in loose[:4]))
     if o.look:
         for q, a, p, h in got[:o.n]:
             print(f"\nQ {short(q, 200)}\nA {('[' + p + '] ') if p else ''}{short(a, 260)}")
@@ -709,7 +756,8 @@ def show_source(b, i, exact=False, q=None, room=700):
         if not exact:
             print(f"     Q {short(x['q'], 220)}")
             if q:
-                w = set(re.findall(r"\w+", plainly(q))) ^ set(re.findall(r"\w+", plainly(x["q"])))
+                r, y = (set(re.findall(r"\w+", re.sub(r"\bat least (?=annual|once|every|one|a )|\bmost (?=recent|current)", "", plainly(t)))) for t in (q, x["q"]))
+                w = r ^ y
                 if w & OPPOSITE:
                     print(f"     CAREFUL, not the same question: {', '.join(sorted(w & OPPOSITE))}")
         print(f"     A {('[' + x['pick'] + '] ') if x.get('pick') else ''}{short(x['a'], room)}")
@@ -799,11 +847,9 @@ def open_job(o):
                 for k, h in extras(s, m).items():
                     if (r, files.col(k)) not in s.formulas and not s.get(r, files.col(k)) and s.home(r, files.col(k)) == (r, files.col(k)):
                         x.setdefault("more", {})[k] = {"head": h, "options": s.options(r, files.col(k))}
-                at = dict(m)
+                at = places(s, m, r)
                 if s.name == "Text" and s.options(r, 3) is None:
-                    at["choice"] = None
-                if m.get("mixed") and s.options(*s.home(r, m["choice"])) is None:  # no dropdown on this row: they want words there
-                    at = {"text": m["choice"]}
+                    at = {"text": m["text"]}
                 for k in ("choice", "text"):
                     if at.get(k):
                         _, c = s.home(r, at[k])
@@ -819,7 +865,9 @@ def open_job(o):
                         op = s.options(*x[k])
                         if op is not None and k == "choice":
                             x["options"] = op
-                if taken and not o.over:
+                if x.get("locked"):
+                    x.update(state="theirs", had=x.get("had") or "a formula fills this in")
+                if (taken or x.get("locked")) and not (o.over and not x.get("locked")):
                     x["state"] = "theirs"
                 qs.append(x)
         if f.kind == "word":
@@ -855,7 +903,6 @@ def open_job(o):
     had = sum(q["state"] == "theirs" for q in J["questions"])
     print(f"Opened {name}: {many(len(qs), 'question')}" + (f", {had} already filled in by them and left alone (--over to answer those too)" if had else ""))
     lim = sum(bool(q.get("limit")) for q in J["questions"])
-    dead = [q["n"] for q in J["questions"] if q.get("options") == [] or q.get("boxes") or q.get("locked")]
     blind = [q["n"] for q in J["questions"] if q.get("options") == []]
     if lim:
         print(f"{many(lim, 'question')} with a length limit, which will be enforced")
@@ -864,7 +911,7 @@ def open_job(o):
     if blind:
         print(f"NOTE: the dropdown on {len(blind)} can't be read. Ask what the choices are")
     if any(q.get("locked") for q in J["questions"]):
-        print("NOTE: some answer cells hold formulas and can't be filled")
+        print(f"{sum(bool(q.get('locked')) for q in J['questions'])} are filled in by the form's own formulas and were left alone")
 
 
 def look(o):
@@ -975,6 +1022,8 @@ def check(b, J, q, d, bad):
         mine, theirs = set(words(a)), set(words(" ".join(texts)))
         if len(mine) >= 6 and len(mine - theirs) / len(mine) > .5:
             flags.append("mostly words that aren't in the source")
+    if POINTS.fullmatch(a) or re.search(r"\b(same as|as|see) (above|below)\b", a, re.I):
+        flags.append("points at another answer that may not be next to it here")
     if not set(words(q["q"])) & set(words(" ".join(texts))):
         flags.append("the source seems to be about something else")
     more = {}
@@ -1409,6 +1458,10 @@ def verify(old, new, put_in):
         want = dict(s.cells)
         want.update({(r, c): files.tick(s.get(r, c), v) if v in files.labels(s.get(r, c)) else v for (n, r, c), v in put_in.items() if n == s.name})
         for k in set(want) | set(t.cells):
+            if k in s.formulas:
+                if k not in t.formulas:
+                    wrong.append(f"{s.name} {letter(k[1])}{k[0]}")
+                continue  # its result may follow from an answer
             x, y = (" ".join(files.clean(z.get(k, "")).split()) for z in (want, t.cells))
             if x != y and not (old.kind == "csv" and y == "'" + x):
                 wrong.append(f"{s.name} {letter(k[1])}{k[0]}")

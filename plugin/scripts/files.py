@@ -127,6 +127,7 @@ class Sheet:
     def __init__(self, name, hidden=False):
         self.name, self.hidden = name, hidden
         self.cells, self.lists, self.merged, self.formulas = {}, [], [], set()
+        self.unworked = {}  # formulas saved without their result
 
     def get(self, r, c):
         return self.cells.get((r, c), "")
@@ -205,7 +206,7 @@ class Excel(Office):
         if s in self.names:
             self.strings = [self._text(x) for x in tree(self.part(s)).all("si")]
         self._formats(next((v for v in rel.values() if v.endswith("styles.xml")), None))
-        self.sheets, self.paths, self.trees = [], {}, {}
+        self.sheets, self.paths, self.trees, self.found = [], {}, {}, {}
         for x in book.all("sheet"):
             path = rel.get(next((v for k, v in x.at.items() if k.endswith(":id") or k == "id"), None))
             if path not in self.names or "worksheet" not in path:
@@ -214,6 +215,9 @@ class Excel(Office):
             self.paths[sh.name] = path
             self._cells(sh, self.part(path))
             self.sheets.append(sh)
+        for sh in self.sheets:
+            for at in list(sh.unworked):
+                self._work_out(sh, at, 0)
         names = {d.at.get("name", "").lower(): d.text for d in book.all("definedName")}
         for sh in self.sheets:
             self._lists(sh, names)
@@ -274,7 +278,45 @@ class Excel(Office):
                     sh.cells[r, c] = v
                 if x.kid("f") is not None:
                     sh.formulas.add((r, c))
+                    if not v and x.kid("f").text:
+                        sh.unworked[r, c] = x.kid("f").text
         sh.merged = [area(m.at["ref"]) for m in t.all("mergeCell") if "ref" in m.at]
+
+    def _work_out(self, sh, at, depth):
+        """Some programs save a form without the results of its formulas. Forms use lookups to show their questions, so do those."""
+        f = sh.unworked.pop(at, None)
+        if f is None or depth > 20:
+            return sh.get(*at)
+        cell = r"(?:(?:'([^']+)'|(\w+))!)?(\$?[A-Z]{1,3}\$?\d+)"
+
+        def value(s):
+            m = re.fullmatch(r"LEFT\((.+?),\s*(\d+)\)", s)
+            if m:
+                return value(m[1])[:int(m[2])]
+            m = re.fullmatch(cell, s)
+            t = m and (next((x for x in self.sheets if x.name == (m[1] or m[2])), None) if m[1] or m[2] else sh)
+            return self._work_out(t, ref(m[3]), depth + 1) if t else ""
+
+        f = re.sub(r'\s*&\s*""$', "", f.strip())
+        m = re.fullmatch(r"VLOOKUP\(\s*(LEFT\([^()]+\)|[^,()]+)\s*,\s*(?:'([^']+)'|(\w+))!([$A-Z0-9:]+)\s*,\s*(\d+)\s*,\s*(?:0|FALSE)\s*\)", f, re.I)
+        if m:
+            key, t = value(m[1].strip()).lower(), next((x for x in self.sheets if x.name == (m[2] or m[3])), None)
+            v = ""
+            if key and t:
+                r1, c1, r2, c2 = area(m[4])
+                k = (id(t), r1, r2, c1)
+                if k not in self.found:
+                    self.found[k] = {}
+                    for (r, c), x in sorted(t.cells.items()):
+                        if c == c1 and r1 <= r <= r2:
+                            self.found[k].setdefault(x.lower(), r)
+                r = self.found[k].get(key)
+                v = self._work_out(t, (r, c1 + int(m[5]) - 1), depth + 1) if r else ""
+        else:
+            v = value(f)
+        if v:
+            sh.cells[at] = v
+        return v
 
     def _lists(self, sh, names):
         for v in self.trees[sh.name].all("dataValidation"):
@@ -368,6 +410,16 @@ class Excel(Office):
                 for a, x in spots.items():
                     edits.append((a, a, x))
             changed[self.paths[s]] = splice(data, edits)
+        if any(s.formulas for s in self.sheets):  # have Excel work out scores and lookups again when it opens the file
+            data = self.part("xl/workbook.xml")
+            book = next(tree(data).all("workbook"))
+            c = book.kid("calcPr")
+            if c is None:
+                at = max(k.b for k in book.kids if k.tag in ("sheets", "functionGroups", "externalReferences", "definedNames"))
+                changed["xl/workbook.xml"] = splice(data, [(at, at, f'<{book.pre}calcPr fullCalcOnLoad="1"/>')])
+            elif c.at.get("fullCalcOnLoad") not in ("1", "true"):
+                old = re.sub(r'\sfullCalcOnLoad="[^"]*"', "", data[c.a:c.inner].decode())
+                changed["xl/workbook.xml"] = splice(data, [(c.a, c.inner, old.replace("calcPr", 'calcPr fullCalcOnLoad="1"', 1))])
         return self.save(changed)
 
 

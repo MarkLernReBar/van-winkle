@@ -178,6 +178,7 @@ class Checks(Case):
         old, new = zipfile.ZipFile(F("new.xlsx")), zipfile.ZipFile(out)
         self.assertEqual(old.namelist(), new.namelist())
         self.assertEqual(sum(old.read(i) != new.read(i) for i in old.namelist()), 1)
+        self.assertIn(b'fullCalcOnLoad="1"', new.read("xl/workbook.xml"))
         s = files.read(out).sheets[1]
         self.assertEqual((s.get(6, 3), s.get(17, 3)), ("Yes", ""))
         self.assertIn((6, 6), s.formulas)
@@ -297,6 +298,33 @@ class Files(Case):
         self.assertIn("Is customer data encrypted in transit? ☒ Yes ☐ No", text)
         i = text.index("☒ Yes ☐ No")
         self.assertIn("$5,000,000", text[i + 1])
+
+    def test_forms_built_on_lookups(self):
+        """The real HECVAT shows its questions with formulas, starts with a block of plain fields, and may be saved without results."""
+        self.run_("learn", F("lookup.xlsx"), "--customer", "State U", "--on", "2026-06-01")
+        L = {x["q"]: x for x in self.book().live()}
+        self.assertEqual(sorted(L), ["Do you have a SOC 2 report?", "Do you have a privacy notice?", "Is there a disaster recovery plan?", "Solution provider name"])
+        self.assertEqual((L["Solution provider name"]["a"], L["Solution provider name"]["pick"]), ("Tidewell Inc", ""))
+        self.assertEqual(L["Do you have a privacy notice?"]["a"], "The institution hosts it.")
+        t = self.run_("open", F("lookup.xlsx"), "--customer", "Zed", "--over")
+        self.assertIn("own formulas", t)
+        self.assertIn("customer's own use", t)
+        self.run_("fill", "zed", "--same")
+        out = os.path.join(self.t, "o.xlsx")
+        self.assertIn("read back and matching", self.run_("export", "zed", "--draft", "--out", out))
+        self.assertEqual(files.read(out).sheets[0].get(3, 3), "Tidewell Inc")
+
+    def test_scores_are_worked_out_again(self):
+        z = zipfile.ZipFile(F("new.xlsx"))
+        for swap in (b"", b'<calcPr calcId="191029"/>'):
+            o = io.BytesIO()
+            with zipfile.ZipFile(o, "w") as n:
+                for i in z.namelist():
+                    n.writestr(i, re.sub(rb"<calcPr[^>]*/>", swap, z.read(i)) if i == "xl/workbook.xml" else z.read(i))
+            f = files.Excel(o.getvalue())
+            x = zipfile.ZipFile(io.BytesIO(f.write({("Assessment", 6, 3): "Yes"}))).read("xl/workbook.xml")
+            self.assertEqual(x.count(b'fullCalcOnLoad="1"'), 1)
+            files.tree(x)
 
     def test_merged_and_below(self):
         self.run_("add", "--q", "general", "--a", "Yes, we do.", "--by", "Sam")

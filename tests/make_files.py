@@ -168,6 +168,30 @@ def layouts():
 
 
 
+
+def lookup():
+    """The way the real HECVAT is built: questions by formula from a hidden sheet, with no saved results."""
+    w = Workbook()
+    s = w.active
+    s.title = "Organization"
+    s["A1"] = "Solution provider response"
+    s["C2"] = "Answer"
+    d = w.create_sheet("Data")
+    d.sheet_state = "hidden"
+    for x in (["GNRL-01", "Solution provider name"], ["GNRL-02", "Country"], ["DOCU-01", "Do you have a SOC 2 report?"], ["DOCU-02", "Do you have a privacy notice?"], ["DRPL-01", "Is there a disaster recovery plan?"], ["DOCU", "Documentation"], ["DRPL", "Recovery"]):
+        d.append(x)
+    q = lambda r: f'=VLOOKUP($A{r},Data!$A$1:$B$9,2,0)&""'
+    head = lambda r: [f"=VLOOKUP(LEFT($A{r + 1},4),Data!$A$1:$B$9,2,0)", None, "Answer", "Additional Information", "Guidance", "Analyst Notes"]
+    rows = {3: ["GNRL-01", q(3), "Tidewell Inc"], 4: ["GNRL-02", q(4), "=Data!B99"], 5: head(5), 6: ["DOCU-01", q(6), "n/a", "The institution hosts it."], 7: ["DOCU-02", q(7), "Yes", "Same as DOCU-01"], 8: head(8), 9: ["DRPL-01", q(9), "Yes", "Tested every year."]}
+    for r, x in rows.items():
+        for c, v in enumerate(x, 1):
+            s.cell(r, c, v)
+    t = w.create_sheet("Institution Evaluation")
+    t.append(["#", "Question", "Answer"])
+    t.append([1, "Does the vendor pass?", None])
+    w.save(f"{H}/lookup.xlsx")
+
+
 def controls():
     """A Word form with real checkboxes and dropdowns, and with plain box characters."""
     from docx.oxml import parse_xml
@@ -204,4 +228,4 @@ def controls():
     d.save(f"{H}/controls.docx")
 
 
-past(), new(), word(), layouts(), controls()
+past(), new(), word(), layouts(), lookup(), controls()
