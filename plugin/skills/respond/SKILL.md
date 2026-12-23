@@ -36,15 +36,18 @@ A PDF, a web portal or pasted text: write the questions to a .json file, `[{"id"
 [{"n": 4, "pick": "Yes", "answer": "SAML 2.0 single sign-on is included on every plan.", "from": ["A2"]},
  {"n": 9, "pick": "Partial", "answer": "We notify customers of a confirmed breach within 72 hours.", "from": ["D1:2"], "note": "They want 24 hours, the policy says 72"},
  {"n": 12, "ask": "Priya Nair", "why": "Is there a current SOC 2 Type II report, and what period does it cover?"},
+ {"n": 13, "pick": "Yes", "answer": "...", "from": ["A6"], "more": {"D": "CSP-owned"}},
  {"n": 15, "skip": "Only for payment processors, which the form says to leave blank"}]
 ```
 
 - **Read the question, not the resemblance.** "Inside the US" and "outside the US" look alike and need opposite picks. `CAREFUL` marks some of these, not all. LOOSE hits usually have nothing to do with it.
+- **The search only knows words.** Where it says NO GOOD MATCH IN WORDS, go down the library's own list of questions and match by meaning: "state your headcount" is "how many employees do you have". Then `V find` that one for the full answer. Only when nothing there means the same is it a gap.
 - **Answer the question that was asked, first**, then the detail. Fit the wording to it. Leave out what they didn't ask, especially anything that invites another question.
 - **Every part of it.** "Describe your backup process, frequency and testing" is three questions. If the source covers two, answer two and put the third in `note`, or `ask`.
 - **They ask for more than you do** (24 hours when the policy says 72): say what is true, pick Partial or No, and put the gap in `note`. Never agree to their number.
 - **A No is an answer**, when a source says no. Say what is done instead only if a source says that too. Silence in the library isn't a No: `ask`.
 - `ask` names one person from `people` who would know, and `why` is the exact thing they need to say. If nobody fits, use "nobody yet" and ask the user who.
+- `more` fills the other columns `next` lists as "also", such as an evidence link or who owns a control. Only with what the user or a source gave you: never make up a link.
 - `{customer}` in an answer becomes this customer's name.
 
 The script refuses numbers, dates, standards and product names that aren't in the source you cite, picks that aren't in the dropdown, answers over the limit, and other customers' names. Fix the answer or find a better source. Never cite a source just because it contains the number. It can't tell whether plain words are true ("we screen all staff"): that is on you.
@@ -53,15 +56,17 @@ A long questionnaire is many rounds of `next` and `fill`. Do all of them. Don't 
 
 ## 4. Get the rest from people
 
-`V status <job>` lists who owes what. Write one short message per person, with their questions numbered, what the library says now if anything, and a date a few days before the deadline. Leave these as drafts in their mail or chat if that is connected; the user sends them.
+`V status <job>` lists who owes what. For each person, `V sheet <job> "Priya Nair" --by-day 2027-01-04` makes a small Excel file with only their questions, the right dropdowns and room to answer. They need no Claude and no account. Set the date a few days before the deadline. Write one short message to go with each, and leave it as a draft in the user's mail or chat if that is connected; the user attaches the file and sends it. For one or two questions, a plain message is better than a file.
 
-When an answer comes back: `V add --q "the question" --a "what they said" --pick Yes --by "Priya Nair" --until 2027-06-30`, then `fill` from the new id. Add only what a person really told you, in their words. If the user answers in the chat, they are the `--by`.
+When the file comes back: `V back <job> file.xlsx --by "Priya Nair"`. It checks the answers like any other, drafts them and keeps them in the library under that name. Go through what it did NOT take in, and pass on "ask Dana" to Dana. `--by` is whoever really filled it in.
+
+When they answer in words: `V add --q "the question" --a "what they said" --pick Yes --by "Priya Nair" --until 2027-06-30`, then `fill` from the new id. Add only what a person really told you, in their words. If the user answers in the chat, they are the `--by`.
 
 ## 5. Have them approve
 
 Show the user, in this order: contradictions, everything under LOOK AT, then a line on the rest. `V view <job>` makes a page to go through. The page shows other customers' names: it is for their team, never for this customer.
 
-Approval is a person's: `V approve <job> 4 9 12 --by "Sam Ortiz"`, or `--clean` for every draft with nothing to look at. Run it only after the user has said yes to those, never on your own because the deadline is near. Someone who says "looks good" to the clean ones hasn't approved the flagged ones: name them.
+Approval is a person's: `V approve <job> 4 9 12 --by "Sam Ortiz"`, or `--clean` for every draft with nothing to look at. Run it only after the user has said yes to those, never on your own because the deadline is near. If the person who approves isn't here, `V sheet <job> "Sam Ortiz" --review` makes them a file with a Yes, Changed or No beside every draft, and `V back` takes it in, approvals included. Someone who says "looks good" to the clean ones hasn't approved the flagged ones: name them.
 
 ## 6. Send it back
 

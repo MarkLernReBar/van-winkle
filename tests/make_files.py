@@ -167,4 +167,41 @@ def layouts():
     w.save(f'{H}/sig.xlsx')
 
 
-past(), new(), word(), layouts()
+
+def controls():
+    """A Word form with real checkboxes and dropdowns, and with plain box characters."""
+    from docx.oxml import parse_xml
+    NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"'
+    box = lambda t: (f'<w:sdt {NS}><w:sdtPr><w14:checkbox><w14:checked w14:val="0"/><w14:checkedState w14:val="2612" w14:font="MS Gothic"/><w14:uncheckedState w14:val="2610" w14:font="MS Gothic"/></w14:checkbox></w:sdtPr><w:sdtContent><w:r><w:t>\u2610</w:t></w:r></w:sdtContent></w:sdt>', f'<w:r {NS}><w:t xml:space="preserve"> {t}  </w:t></w:r>')
+    menu = f'<w:sdt {NS}><w:sdtPr><w:showingPlcHdr/><w:dropDownList><w:listItem w:displayText="Choose an item." w:value=""/><w:listItem w:displayText="Fully meets" w:value="1"/><w:listItem w:displayText="Does not meet" w:value="2"/></w:dropDownList></w:sdtPr><w:sdtContent><w:r><w:rPr><w:rStyle w:val="PlaceholderText"/></w:rPr><w:t>Choose an item.</w:t></w:r></w:sdtContent></w:sdt>'
+
+    def boxes(p, *labels):
+        for x in labels:
+            for y in box(x):
+                p._p.append(parse_xml(y))
+
+    d = docx.Document()
+    d.add_heading("Supplier form", 0)
+    t = d.add_table(1, 3)
+    t.style = "Table Grid"
+    for c, h in zip(t.rows[0].cells, ("Question", "Compliance", "Comments")):
+        c.text = h
+    c = t.add_row().cells
+    c[0].text = "Is customer data encrypted at rest?"
+    boxes(c[1].paragraphs[0], "Yes", "No", "N/A")
+    c = t.add_row().cells
+    c[0].text = "Do you support single sign-on for customers?"
+    c[1].paragraphs[0]._p.append(parse_xml(menu))
+    d.add_paragraph("Do you hold cyber insurance?")
+    boxes(d.add_paragraph(), "Yes", "No")
+    d.add_paragraph("If yes, state the amount.")
+    d.add_paragraph("Is customer data encrypted in transit? \u2610 Yes \u2610 No")
+    d.add_paragraph("Do you perform annual penetration testing by a third party?")
+    p = d.add_paragraph()
+    for x in ("Yes", "No"):
+        for y in ('<w:fldChar w:fldCharType="begin"><w:ffData><w:name w:val="C"/><w:enabled/><w:checkBox><w:sizeAuto/><w:default w:val="0"/></w:checkBox></w:ffData></w:fldChar>', '<w:instrText xml:space="preserve"> FORMCHECKBOX </w:instrText>', '<w:fldChar w:fldCharType="separate"/>', '<w:fldChar w:fldCharType="end"/>', f'<w:t xml:space="preserve"> {x}  </w:t>'):
+            p._p.append(parse_xml(f"<w:r {NS}>{y}</w:r>"))
+    d.save(f"{H}/controls.docx")
+
+
+past(), new(), word(), layouts(), controls()

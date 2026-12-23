@@ -1,7 +1,7 @@
 {
   "name": "van-winkle",
   "displayName": "Van Winkle",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Answers RFPs and security questionnaires from what you have already said, in the customer's own Excel or Word file. Every answer shows its source, and what nobody knows goes to a person, not a guess. Free.",
   "author": {
     "name": "Mark Lerner"

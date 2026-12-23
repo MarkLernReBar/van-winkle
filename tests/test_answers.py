@@ -99,6 +99,14 @@ class Library(Case):
             hits = b.find(q)
             self.assertTrue(hits and want in b.items[hits[0][0]]["q"].lower(), q)
 
+    def test_no_words_in_common_shows_the_list(self):
+        self.run_("add", "--q", "How many employees do you have?", "--a", "85", "--by", "Sam")
+        p = self.temp("q.json", json.dumps([{"q": "Outline the total workforce count."}]))
+        self.run_("open", p, "--customer", "Zed")
+        t = self.run_("next", "zed")
+        self.assertIn("NO GOOD MATCH", t)
+        self.assertIn("A1 How many employees", t)
+
     def test_damaged_library_is_reported(self):
         self.past()
         with open(os.path.join(self.d, "library.jsonl"), "a") as f:
@@ -184,6 +192,58 @@ class Checks(Case):
         self.assertIsNone(re.search(r"""(src|href)=["']?https?:""", h))
 
 
+class People(Case):
+    def setUp(self):
+        super().setUp()
+        self.past()
+        self.run_("open", F("new.xlsx"), "--customer", "Meridian Health Partners")
+        self.fill("meridian", {"n": 8, "ask": "Priya Nair", "why": "Harbor asked too"}, {"n": 9, "ask": "Priya Nair", "why": ""}, {"n": 10, "ask": "Priya Nair", "why": ""})
+        self.p = os.path.join(self.t, "s.xlsx")
+
+    def write(self, src, cells):
+        f = files.read(src)
+        with open(src, "wb") as h:
+            h.write(f.write({(f.sheets[0].name, r, c): v for (r, c), v in cells.items()}))
+
+    def test_a_colleague_answers(self):
+        self.run_("sheet", "meridian", "priya nair", "--by-day", "+1w", "--out", self.p)
+        s = files.read(self.p).sheets[0]
+        self.assertEqual(s.options(5, 4), ["Yes", "No", "Partial", "N/A"])
+        self.assertNotIn("Harbor", json.dumps(list(s.cells.values())))
+        self.write(self.p, {(5, 4): "No", (5, 5): "We aren't HITRUST certified. We hold SOC 2 Type II.", (6, 4): "Yes", (6, 5): "Our report covers October 2025 to September 2026.", (6, 6): "2027-09-30", (7, 5): "Don't know, ask Dana"})
+        t = self.run_("back", "meridian", self.p, "--by", "Priya Nair")
+        self.assertIn("2 answers", t)
+        self.assertIn("ask Dana", t)
+        J = self.job("meridian")
+        self.assertEqual([J[n]["state"] for n in (8, 9, 10)], ["draft", "draft", "ask"])
+        x = self.book().items[J[9]["from"][0]]
+        self.assertEqual((x["by"], x["until"]), ("Priya Nair", "2027-09-30"))
+        self.assertIn("isn't waiting", self.run_("back", "meridian", self.p, "--by", "Priya Nair"))
+
+    def test_what_a_colleague_gets_wrong(self):
+        self.run_("sheet", "meridian", "Priya Nair", "--out", self.p)
+        self.write(self.p, {(5, 4): "Maybe", (5, 5): "Soon.", (6, 4): "Yes", (6, 5): "Same as Harbor.", (7, 2): "Another question?", (7, 5): "Yes"})
+        n = len(self.book().items)
+        t = self.run_("back", "meridian", self.p, "--by", "Priya Nair", ok=False)
+        for w in ("has to be one of", "names another customer", "can't be matched"):
+            self.assertIn(w, t)
+        self.assertEqual(len(self.book().items), n)
+        self.run_("open", F("new.xlsx"), "--customer", "Zed")
+        self.assertIn("another questionnaire", self.run_("back", "zed", self.p, "--by", "P", ok=False))
+        self.assertIn("isn't a sheet", self.run_("back", "zed", F("past.xlsx"), "--by", "P", ok=False))
+
+    def test_review(self):
+        self.run_("fill", "meridian", "--same")
+        self.run_("sheet", "meridian", "Sam", "--review", "--out", self.p)
+        self.fill("meridian", {"n": 11, "pick": "Yes", "answer": "An independent firm tests the product.", "from": ["A9"]})
+        self.write(self.p, {(5, 7): "Yes", (6, 7): "Changed", (6, 8): "Encrypted at rest with AES-256.", (7, 7): "Yes"})
+        t = self.run_("back", "meridian", self.p, "--by", "Sam", ok=False)
+        self.assertIn("has changed since", t)
+        J = self.job("meridian")
+        self.assertEqual([J[n]["state"] for n in (1, 4, 11)], ["approved", "approved", "draft"])
+        self.assertEqual(J[4]["answer"], "Encrypted at rest with AES-256.")
+
+
 class Files(Case):
     def test_word(self):
         self.past()
@@ -208,7 +268,35 @@ class Files(Case):
         self.run_("open", F("hecvat.xlsx"), "--customer", "State U")
         q = self.job("state")[1]
         self.assertEqual((q["text"], "choice" in q, q["section"]), ([6, 3], False, "Company Overview"))
-        self.assertIn("Column D has a dropdown", self.run_("open", F("caiq.xlsx"), "--customer", "Q", "--look"))
+        self.assertIn("Also ours to fill: D", self.run_("open", F("caiq.xlsx"), "--customer", "Q", "--name", "caiq"))
+        self.run_("add", "--q", "general", "--a", "Yes, we do.", "--by", "Sam")
+        d = {"n": 1, "pick": "Yes", "answer": "Yes, we do.", "from": ["A1"], "more": {"D": "Mine"}}
+        self.assertIn("D has to be one of", self.fill("caiq", d, ok=False))
+        self.fill("caiq", dict(d, more={"D": "CSP-owned"}))
+        out = os.path.join(self.t, "c.xlsx")
+        self.run_("export", "caiq", "--draft", "--out", out)
+        self.assertEqual(files.read(out).sheets[0].get(3, 4), "CSP-owned")
+
+    def test_word_checkboxes_and_dropdowns(self):
+        self.past()
+        self.run_("open", F("controls.docx"), "--customer", "Zed")
+        J = self.job("zed")
+        self.assertEqual([q.get("options") for q in J.values()], [["Yes", "No", "N/A"], ["Fully meets", "Does not meet"], ["Yes", "No"], None, ["Yes", "No"], ["Yes", "No"]])
+        self.run_("fill", "zed", "--same")
+        self.run_("approve", "zed", "--clean", "--by", "Sam")
+        out = os.path.join(self.t, "o.docx")
+        self.run_("export", "zed", "--out", out)
+        f = files.read(out)
+        t = f.sheets[0]
+        self.assertEqual((" ".join(t.get(2, 2).split()), t.get(3, 2)), ("☒ Yes ☐ No ☐ N/A", "Fully meets"))
+        self.assertIn("AES-256", t.get(2, 3))
+        self.assertEqual(f.data.count(b'w14:checked w14:val="1"'), 2)
+        self.assertNotIn(b"showingPlcHdr", f.data)
+        self.assertEqual(f.data.count(b"<w:checked/>"), 1)
+        text = [" ".join(x.split()) for _, x, _ in f.paras]
+        self.assertIn("Is customer data encrypted in transit? ☒ Yes ☐ No", text)
+        i = text.index("☒ Yes ☐ No")
+        self.assertIn("$5,000,000", text[i + 1])
 
     def test_merged_and_below(self):
         self.run_("add", "--q", "general", "--a", "Yes, we do.", "--by", "Sam")

@@ -379,8 +379,25 @@ def merge(edits):
     return [(a, b, "".join(x)) for (a, b), x in out.items()]
 
 
-PLACEHOLDER = re.compile(r"\W*((click|tap)( or tap)?( here)? to (enter|add)( text| response)?.*|(enter|insert|add|type|your|vendor|supplier|bidder|proposer|respondent)('s)?( your)?( text| response| answer)?( here| goes here)?|response|answer|tbd|text here)?\W*", re.I)
-ASKS = re.compile(r"^\W*(\(?[0-9A-Za-z]{1,4}([.)]\w{0,3})*[.)]?\s+)?(please|describe|explain|provide|list|detail|confirm|state|outline|identify|indicate|specify|attach|demonstrate|summari[sz]e|give|tell us)\b", re.I)
+PLACEHOLDER = re.compile(r"\W*(choose an item|select( one| an option)?|(click|tap)( or tap)?( here)? to (enter|add)( text| response)?.*|(enter|insert|add|type|your|vendor|supplier|bidder|proposer|respondent)('s)?( your)?( text| response| answer)?( here| goes here)?|response|answer|tbd|text here)?\W*", re.I)
+ASKS = re.compile(r"^\W*(\(?[0-9A-Za-z]{1,4}([.)]\w{0,3})*[.)]?\s+)?(if (yes|no|so|not|applicable|any)\b[^,.]{0,60}, ?)?(please|describe|explain|provide|list|detail|confirm|state|outline|identify|indicate|specify|attach|demonstrate|summari[sz]e|give|tell us)\b", re.I)
+
+
+BOX = "☐□"
+
+
+def labels(text):
+    """What stands next to each box to tick: "☐ Yes ☐ No" gives Yes, No."""
+    if not any(b in text for b in BOX):
+        return []
+    return [" ".join(x.split("\n")[0].split()).rstrip(" ,;/|") for x in re.split(f"[{BOX}]", text)[1:]]
+
+
+def tick(text, label):
+    """The text with the box next to this label ticked."""
+    n = labels(text).index(label)
+    at = [m.start() for m in re.finditer(f"[{BOX}]", text)][n]
+    return text[:at] + "☒" + text[at + 1:]
 
 
 def asks(s):
@@ -404,6 +421,8 @@ class Word(Office):
         self.sheets, self.spots, self.paras = [], {}, []
         self._walk(body, styles)
         t = Sheet("Text")
+        t.under = ""
+        t.boxes = {}  # question paragraph: the paragraph with its boxes or dropdown
         t.headings = set()
         for i, (n, text, head) in enumerate(self.paras, 1):
             if not text:
@@ -412,12 +431,27 @@ class Word(Office):
             if head:
                 t.headings.add(i)
                 continue
+            i2 = i
+            while i2 < len(self.paras) and not self.paras[i2][1]:
+                i2 += 1
+            nxt = self.paras[i2] if i2 < len(self.paras) else None
+            here = labels(text)
+            if here and asks(re.split(f"[{BOX}]", text)[0]) and len(here) > 1:
+                t.boxes[i], text = i, re.split(f"[{BOX}]", text)[0].strip()
+                t.cells[i, 1] = text
+                t.lists.append(((i, 3, i, 3), here))
+            elif asks(text) and nxt and not nxt[2]:
+                o = labels(nxt[1])
+                o = o if len(o) > 1 and nxt[1][:1] in BOX else self._menu(nxt[0])
+                if o:
+                    t.boxes[i] = i2 + 1
+                    t.lists.append(((i, 3, i, 3), o))
             if asks(text):
                 after = []
                 for _, x, h in self.paras[i:]:
                     if h or asks(x):
                         break
-                    if x and not PLACEHOLDER.fullmatch(x):
+                    if x and not PLACEHOLDER.fullmatch(x) and not labels(x):
                         after.append(x)
                 if after:
                     t.cells[i, 2] = "\n".join(after)
@@ -432,6 +466,9 @@ class Word(Office):
             for k in x.kids:
                 if k.tag == "t":
                     out.append(k.text)
+                elif k.tag == "checkBox":  # the older kind, in forms made before 2010
+                    on = k.kid("checked") or k.kid("default")
+                    out.append("☒" if on is not None and not any(v in ("0", "false") for v in on.at.values()) else "☐")
                 elif k.tag == "sym" or k.tag == "tab":
                     out.append(" ")
                 elif k.tag in ("br", "cr"):
@@ -462,12 +499,58 @@ class Word(Office):
                         for tc in [x] if x.tag == "tc" else x.all("tc") if x.tag == "sdt" else []:
                             sh.cells[r, c] = self._text(tc)
                             self.spots[sh.name][r, c] = tc
+                            o = labels(sh.cells[r, c])
+                            o = o if len(o) > 1 else self._menu(tc)
+                            if o:
+                                sh.lists.append(((r, c, r, c), o))
                             w = next((g.at.get("w:val", "1") for g in tc.all("gridSpan")), "1")
                             c += int(w) if w.isdigit() else 1
                     sh.cells = {q: v for q, v in sh.cells.items() if v}
                 self.sheets.append(sh)
             elif k.tag in ("sdt", "sdtContent", "ins", "customXml", "smartTag"):
                 self._walk(k, styles)
+
+    @staticmethod
+    def _menu(n):
+        """The choices of a dropdown built into the form."""
+        m = next(n.all("dropDownList", "comboBox"), None)
+        if m is None:
+            return []
+        at = lambda k, a: next((v for x, v in k.at.items() if x.endswith(":" + a)), "")
+        return [v for k in m.kids for v in [(at(k, "displayText") or at(k, "value")).strip()] if v and not PLACEHOLDER.fullmatch(v)]
+
+    def _choose(self, n, v):
+        """Tick a box or set a dropdown, leaving the form control as it is."""
+        o, d, edits = labels(self._text(n)), self.data, []
+        if v in o:
+            left = o.index(v)
+            for t in n.all("t", "checkBox"):
+                if t.tag == "checkBox":
+                    if left == 0:
+                        c = t.kid("checked")
+                        return [(c.a, c.b, f"<{t.pre}checked/>")] if c else [(t.close, t.close, f"<{t.pre}checked/>")]
+                    left -= 1
+                    continue
+                k = [m.start() for m in re.finditer(f"[{BOX}]", t.text)]
+                if left < len(k):
+                    edits.append((t.inner, t.close, escape(t.text[:k[left]] + "☒" + t.text[k[left] + 1:])))
+                    while t.up is not None and t.tag != "sdt" and t is not n:
+                        t = t.up
+                    c = next(t.all("checked"), None) if t.tag == "sdt" else None
+                    if c is not None:
+                        edits.append((c.a, c.b, re.sub(r'="[^"]*"', '="1"', d[c.a:c.b].decode(), count=1)))
+                    return edits
+                left -= len(k)
+        m = next(n.all("dropDownList", "comboBox"), None)
+        while m is not None and m.tag != "sdt":
+            m = m.up
+        ts = list(m.kid("sdtContent").all("t")) if m is not None and m.kid("sdtContent") is not None else []
+        if not ts:
+            raise Bad("a dropdown in this form can't be set")
+        edits += [(t.inner, t.close, escape(v) if k == 0 else "") for k, t in enumerate(ts)]
+        edits += [(x.a, x.b, "") for x in m.all("showingPlcHdr")]
+        edits += [(x.a, x.b, "") for x in m.kid("sdtContent").all("rStyle") if any("laceholder" in y for y in x.at.values())]
+        return edits
 
     def write(self, answers):
         edits, d = [], self.data
@@ -478,9 +561,15 @@ class Word(Office):
 
         for (s, r, c), v in answers.items():
             v = clean(v)
+            sh = next(x for x in self.sheets if x.name == s)
+            if v in (sh.options(r, c) or []):
+                edits += self._choose(self.paras[sh.boxes[r] - 1][0] if s == "Text" else self.spots[s][r, c], v)
+                continue
             if s == "Text":
                 q = self.paras[r - 1][0]
                 p = q.pre
+                r = sh.boxes.get(r, r)  # the words go under the boxes
+                q = self.paras[r - 1][0]
                 nxt = self.paras[r] if r < len(self.paras) else None
                 if nxt and not nxt[2] and PLACEHOLDER.fullmatch(nxt[1]) and nxt[0].up is q.up and not any(nxt[0].all("sectPr", "drawing", "pict", "br")):
                     n = nxt[0]
@@ -586,5 +675,47 @@ def document(title, parts):
     o = io.BytesIO()
     with zipfile.ZipFile(o, "w", zipfile.ZIP_DEFLATED) as z:
         for n, x in files.items():
+            z.writestr(n, x)
+    return o.getvalue()
+
+
+def workbook(sheet, title, note, heads, rows, widths, inputs, lists):
+    """A small Excel file from nothing. inputs: columns to fill in. lists: {(row number, column): choices}."""
+    head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    M = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+
+    def c(r, k, v, s):
+        return f'<c r="{letter(k)}{r}" s="{s}" t="inlineStr"><is><t xml:space="preserve">{escape(clean(v)[:32000])}</t></is></c>' if v else f'<c r="{letter(k)}{r}" s="{s}"/>'
+
+    out = [f'<row r="1">{c(1, 1, title, 1)}</row>', f'<row r="2" ht="{15 * (1 + note.count(chr(10)))}" customHeight="1">{c(2, 1, note, 5)}</row>', f'<row r="4">{"".join(c(4, k, h, 2) for k, h in enumerate(heads, 1))}</row>']
+    for r, row in enumerate(rows, 5):
+        out.append(f'<row r="{r}">' + "".join(c(r, k, v, 4 if k in inputs else 3) for k, v in enumerate(row, 1)) + "</row>")
+    dv, far = [], []
+    for (r, k), o in lists.items():
+        t = ",".join(o)
+        if len(t) <= 250 and not any("," in x or '"' in x for x in o):
+            dv.append(f'<dataValidation type="list" allowBlank="1" sqref="{letter(k)}{r}"><formula1>{escape(chr(34) + t + chr(34))}</formula1></dataValidation>')
+        else:
+            far.append((r, k, o))
+    second = "".join(f'<row r="{n}">' + "".join(c(n, k, v, 3) for k, v in enumerate(o, 1)) + "</row>" for n, (_, _, o) in enumerate(far, 1))
+    dv += [f'<dataValidation type="list" allowBlank="1" sqref="{letter(k)}{r}"><formula1>Choices!$A${n}:${letter(len(o))}${n}</formula1></dataValidation>' for n, (r, k, o) in enumerate(far, 1)]
+    T = "application/vnd.openxmlformats-officedocument.spreadsheetml."
+    R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    font = lambda x: f'<font>{x}<name val="Calibri"/></font>'
+    edge = "<border>" + "".join(f'<{e} style="thin"><color rgb="FFD0CAD9"/></{e}>' for e in ("left", "right", "top", "bottom")) + "<diagonal/></border>"
+    xf = lambda f, b, l, w: f'<xf numFmtId="0" fontId="{f}" fillId="{l}" borderId="{b}" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top"{w}/></xf>'
+    W = ' wrapText="1"'
+    fs = {
+        "[Content_Types].xml": f'{head}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="{T}sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="{T}worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="{T}worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="{T}styles+xml"/></Types>',
+        "_rels/.rels": f'{head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="{R}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": f'{head}<workbook {M} xmlns:r="{R}"><sheets><sheet name="{escape(sheet)}" sheetId="1" r:id="r1"/><sheet name="Choices" sheetId="2" state="hidden" r:id="r2"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": f'{head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="{R}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="r2" Type="{R}/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="r3" Type="{R}/styles" Target="styles.xml"/></Relationships>',
+        "xl/styles.xml": f'{head}<styleSheet {M}><fonts count="4">{font("""<sz val="11"/>""")}{font("""<b/><sz val="18"/>""")}{font("""<b/><sz val="11"/><color rgb="FFF1EDF7"/>""")}{font("""<sz val="11"/><color rgb="FF665E78"/>""")}</fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F1830"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF3EC"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>{edge}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6">{xf(0, 0, 0, "")}{xf(1, 0, 0, "")}{xf(2, 1, 2, W)}{xf(0, 1, 0, W)}{xf(0, 1, 3, W)}{xf(3, 0, 0, "")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
+        "xl/worksheets/sheet1.xml": f'{head}<worksheet {M}><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView showGridLines="0" workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>' + "".join(f'<col min="{k}" max="{k}" width="{w}" customWidth="1"/>' for k, w in enumerate(widths, 1)) + f'</cols><sheetData>{"".join(out)}</sheetData>' + (f'<dataValidations count="{len(dv)}">{"".join(dv)}</dataValidations>' if dv else "") + '<pageSetup orientation="landscape" fitToHeight="0"/></worksheet>',
+        "xl/worksheets/sheet2.xml": f'{head}<worksheet {M}><sheetData>{second}</sheetData></worksheet>',
+    }
+    o = io.BytesIO()
+    with zipfile.ZipFile(o, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, x in fs.items():
             z.writestr(n, x)
     return o.getvalue()
