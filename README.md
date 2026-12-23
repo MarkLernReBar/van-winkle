@@ -1,3 +1,5 @@
+![Van Winkle. Wake up the answers you’ve already written.](docs/cover.jpg)
+
 # Van Winkle
 
 Wakes up the answers you've already written. Free, and it lives in Claude.
