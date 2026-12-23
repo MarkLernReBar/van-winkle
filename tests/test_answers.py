@@ -39,7 +39,7 @@ class Case(unittest.TestCase):
         return {q["n"]: q for q in A.job(self.book(), name)[1]["questions"]}
 
     def past(self):
-        self.run_("learn", F("past.xlsx"), "--customer", "Harbor Freight Lines", "--alias", "Harbor", "--on", "2026-08-10")
+        self.run_("learn", F("past.xlsx"), "--customer", "Harborline Freight Lines", "--alias", "Harbor", "--on", "2026-08-10")
 
     def policy(self):
         p = os.path.join(self.t, "p.txt")

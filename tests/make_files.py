@@ -22,7 +22,7 @@ PAST = [
     ("Is customer data encrypted at rest?", "Yes", "All customer data is encrypted at rest with AES-256, using keys managed in AWS KMS."),
     ("Is customer data encrypted in transit?", "Yes", "All traffic uses TLS 1.2 or higher."),
     ("Do you store customer data outside the United States?", "No", "All customer data is stored in the United States, in AWS us-east-1 and us-west-2."),
-    ("Do you delete customer data on termination?", "Yes", "Harbor Freight Lines' data is deleted within 30 days of termination, and backups expire within 90 days."),
+    ("Do you delete customer data on termination?", "Yes", "Harborline Freight Lines' data is deleted within 30 days of termination, and backups expire within 90 days."),
     ("Resilience", None, None),
     ("What are your recovery time and recovery point objectives?", "Yes", "Our recovery time objective is 4 hours and our recovery point objective is 1 hour."),
     ("Do you perform annual penetration testing by a third party?", "Yes", "An independent firm tests the product every year. The last test finished in March 2026 with no high-severity findings open."),
@@ -34,7 +34,7 @@ def past():
     wb = Workbook()
     ws = wb.active
     ws.title = "Security"
-    ws.append(["Harbor Freight Lines vendor security review"])
+    ws.append(["Harborline Freight Lines vendor security review"])
     ws.append([])
     ws.append(["#", "Question", "Yes/No", "Vendor comments"])
     n = 0
@@ -143,27 +143,27 @@ def layouts():
             d.add(x)
 
     # HECVAT-like: header row per section carrying the section name
-    w=Workbook();s=w.active;s.title='HECVAT - Full'
-    s['A1']='Higher Education Community Vendor Assessment Toolkit';s['A3']='Date Completed';s['C3']='mm/dd/yyyy'
+    w=Workbook();s=w.active;s.title='Campus - Full'
+    s['A1']='Campus vendor review (made up)';s['A3']='Date Completed';s['C3']='mm/dd/yyyy'
     r=5
-    for sec,ids in {'Company Overview':['COMP-01 Describe your organization’s business background and ownership structure.','COMP-02 Have you had an unplanned disruption to this product in the past 12 months?'],'Documentation':['DOCU-01 Have you undergone a SSAE 18/SOC 2 audit?','DOCU-02 Have you completed the CSA CAIQ?']}.items():
+    for sec,ids in {'Company Overview':['COMP-01 Describe who owns your company and how long it has traded.','COMP-02 Has the product gone down without warning in the last year?'],'Documentation':['DOCU-01 Have you undergone a SSAE 18/SOC 2 audit?','DOCU-02 Have you completed the CSA CAIQ?']}.items():
         for c,v in enumerate([sec,None,'Vendor Answers','Additional Information','Guidance','Analyst Notes'],1): s.cell(r,c,v)
         r+=1
         for q in ids:
             a,b=q.split(' ',1);s.cell(r,1,a);s.cell(r,2,b);s.cell(r,5,'Include dates and links to supporting documents.');r+=1
     dv(s,'"Yes,No"','C7 C9 C10');w.save(f'{H}/hecvat.xlsx')
     # CAIQ-like
-    w=Workbook();s=w.active;s.title='CAIQv4';s['A1']='CONSENSUS ASSESSMENTS INITIATIVE QUESTIONNAIRE v4'
+    w=Workbook();s=w.active;s.title='Cloud';s['A1']='Cloud controls questionnaire (made up)'
     s.append(['Question ID','Question','CSP CAIQ Answer','SSRM Control Ownership','CSP Implementation Description (Optional/Recommended)','CSC Responsibilities (Optional/Recommended)','CCM Control ID','CCM Control Specification','CCM Control Title','CCM Domain Title'])
-    for i in range(1,7): s.append([f'A&A-0{i}.1','Are audit and assurance policies, procedures, and standards established and documented?' if i%2 else 'Are independent audits conducted at least annually?',None,None,None,None,f'A&A-0{i}','Establish, document, approve, communicate, apply, evaluate and maintain audit and assurance policies and procedures and standards.','Audit','Audit & Assurance'])
+    for i in range(1,7): s.append([f'A&A-0{i}.1','Do you have a written plan for auditing your own controls?' if i%2 else 'Does an outside auditor check the controls every year?',None,None,None,None,f'A&A-0{i}','Write the plan down, keep it current and check that people follow it','Audit','Audit & Assurance'])
     dv(s,'"Yes,No,NA"','C3:C8');dv(s,'"CSP-owned,CSC-owned,Shared CSP and CSC"','D3:D8');w.save(f'{H}/caiq.xlsx')
     # ERP matrix
     w=Workbook();s=w.active;s.title='GL'
     for x in [['Functional requirements'],[None],['Req #','Functional Requirement','Priority','Vendor Response Code','Comments'],['General',None],['GL.1','Ability to post journal entries by batch','H'],['GL.2','System has the ability to drill down from summary to detail','M'],['Reporting',None],['GL.3','Export to Excel','H']]: s.append(x)
     w.save(f'{H}/erp.xlsx')
     # SIG lite like
-    w=Workbook();s=w.active;s.title='SIG Lite'
-    for x in [['SIG Lite 2026'],['Ques Num','Question/Request','Response','Additional Information','Category'],['A.1','Is there a formalized risk governance plan?',None,None,'Risk'],['A.2','Vendor name and headquarters address',None,None,'Risk']]: s.append(x)
+    w=Workbook();s=w.active;s.title='Lite'
+    for x in [['Short vendor form (made up)'],['Ques Num','Question/Request','Response','Additional Information','Category'],['A.1','Does someone own the list of company risks?',None,None,'Risk'],['A.2','Vendor name and headquarters address',None,None,'Risk']]: s.append(x)
     w.save(f'{H}/sig.xlsx')
 
 

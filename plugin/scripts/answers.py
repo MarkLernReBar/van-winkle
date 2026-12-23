@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import files
 from files import Bad, letter
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 MILD = {"yes", "no", "partial", "partially", "partly", "n/a", "na", "not applicable", "y", "n"}
 VERB = r"(?:do|does|did|is|are|was|were|has|have|had|can|could|will|would|may|should|must|shall)\b"
 NOBODY = "nobody yet"
@@ -618,7 +618,7 @@ def config(o):
         if not isinstance(v, want[o.key]):
             raise Bad(f"{o.key} has to be a {want[o.key].__name__}, as JSON")
         if o.key == "people" and not all(isinstance(x, dict) and x.get("name") for x in v):
-            raise Bad('people look like [{"name": "Priya Nair", "email": "priya@acme.com", "knows": "security, privacy"}]')
+            raise Bad('people look like [{"name": "Priya Nair", "email": "priya@example.com", "knows": "security, privacy"}]')
         b.cfg[o.key] = v
         save(b.p("vanwinkle.json"), b.cfg)
     print(json.dumps(b.cfg, ensure_ascii=False, indent=1))
