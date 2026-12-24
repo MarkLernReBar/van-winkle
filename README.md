@@ -24,6 +24,18 @@ In Claude Code:
 
 Then say **"set up Van Winkle"** and hand over two or three questionnaires you've already answered. Then: "answer this one".
 
+## Before you answer: should you bid?
+
+Give Claude a long RFP and ask "should we bid on this?" It lists every requirement in the buyer's own words, with the section it came from, and checks each one against your library. You get a page with the days left, the musts you don't meet or can't show, where the points are and what to ask the buyer, and an Excel sheet your team can fill in and hand back. Claude says what it would do and why, and never guesses at your chance of winning. One of you decides, and that is written down. If you bid, the list shows what your answers cover.
+
+The script finds most requirements, not all. In two tenders it had never seen it found 66% and 78% of those a careful reader did, and it was improved afterwards. So Claude also reads what the script passed over, and someone on your team should read the RFP too.
+
+## One link instead of sheets
+
+Say "share it with the team" and Claude puts the questionnaire on a private page. Each colleague sees their own questions first, with our draft and where it came from, and answers, agrees or passes it on, from a phone or a computer. Several people can work at once, and an answer typed on a bad connection is kept and sent later. The approver you choose approves there, by their own sign-in.
+
+It needs a Claude plan where pages can have a database and be shared with colleagues, and everyone signed in. Everyone you share it with can read every question, draft and answer on it. It leaves out your library, and the names of the other customers it knows. Delete the page and its data goes with it. Without all that, the Excel sheets still work.
+
 ## What it works with
 
 - **Questionnaires:** .xlsx, .xlsm, .docx and .csv, with dropdowns, tick boxes, or a column each for Yes, No and N/A. A Google Sheet or Doc works once downloaded as Excel or Word. PDFs and portals: Claude copies the questions and you paste the answers.
@@ -45,6 +57,7 @@ What has been tried, so you know what you're trusting:
 
 What hasn't:
 
+- The live page with real colleagues. It was tested with three made-up people at once in a browser, against a stand-in for the database, and in Claude's own page preview as one person.
 - A questionnaire a customer actually sent, start to finish.
 - The finished files opened in Microsoft Excel or Word. They were checked with LibreOffice and by reading them back.
 - A real export from Loopio or Responsive. The import follows the columns in Loopio's help pages and connector, and descriptions of Responsive's export, tested on files made to match.

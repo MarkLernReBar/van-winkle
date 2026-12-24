@@ -63,7 +63,7 @@ A long questionnaire is many rounds of `next` and `fill`. Do all of them. Don't 
 
 ## 4. Get the rest from people
 
-`V status <job>` lists who owes what. For each person, `V sheet <job> "Priya Nair" --by-day 2027-01-04` makes a small Excel file with only their questions, the right dropdowns and room to answer. They need no Claude and no account. Set the date a few days before the deadline. Write one short message to go with each, and leave it as a draft in the user's mail or chat if that is connected; the user attaches the file and sends it. For one or two questions, a plain message is better than a file.
+`V status <job>` lists who owes what. For each person, `V sheet <job> "Priya Nair" --by-day 2027-01-04` makes a small Excel file with only their questions, the right dropdowns and room to answer. They need no Claude and no account. Set the date a few days before the deadline. Write one short message to go with each, and leave it as a draft in the user's mail or chat if that is connected; the user attaches the file and sends it. For one or two questions, a plain message is better than a file. If the colleagues have Claude accounts, one live page can replace all the sheets: see the live skill.
 
 When the file comes back: `V back <job> file.xlsx --by "Priya Nair"`. It checks the answers like any other, drafts them and keeps them in the library under that name. Go through what it did NOT take in, and pass on "ask Dana" to Dana. `--by` is whoever really filled it in.
 

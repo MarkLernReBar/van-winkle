@@ -2031,6 +2031,8 @@ def forget(o):
     if not o.yes:
         raise Bad(f"this erases {o.job} and its files for good. The library keeps what it learned. Add --yes")
     d = job_dir(b, o.job)
+    if os.path.exists(os.path.join(d, "live.json")):
+        print("NOTE: its live page is still up, with the questions and answers on it. Only deleting the page takes it down")
     shutil.rmtree(d)
     if os.path.exists(b.p("answers.html")):  # a page made earlier may show it. view makes it again
         os.remove(b.p("answers.html"))
@@ -2044,6 +2046,14 @@ def view(o):
     out = o.out or os.path.join(path, "answers.html")  # with the questionnaire, so that it goes when that is forgotten
     page.write(sys.modules[__name__], b, J, out)
     print(f"Wrote {out}")
+
+
+def live(o):
+    import live as page
+    b = Book(o.dir)
+    path, J = job(b, o.job)
+    me = sys.modules[__name__]
+    return page.out(me, b, J, path) if o.what == "out" else page.back(me, b, J, path, o)
 
 
 def repair(o):
@@ -2144,6 +2154,7 @@ def main(argv=None):
     cmd("repair", repair, ("--yes", dict(action="store_true")))
     cmd("view", view, ("job", dict(nargs="?")), ("--out", {}))
     bid.commands(cmd, sys.modules[__name__])
+    cmd("live", live, JOB, ("what", dict(choices=["out", "back"])), ("files", dict(nargs="*", help="with back: what the page's database gave")), ("--take", dict(action="append", help='use the page\'s answer: 4, or "4:Priya Nair"')), ("--keep", dict(nargs="+", help="keep the answer here: 4 9")), ("--who", dict(action="append", help='who a sign-in is: "u_abc=Priya Nair"')))
     o = p.parse_args(argv)
     try:
         if o.cmd in READS:
