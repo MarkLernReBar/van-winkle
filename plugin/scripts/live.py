@@ -56,7 +56,7 @@ def out(A, b, J, path):
             except A.Bad:
                 src.append("a source that was retired since")
         text = bool(q.get("text") or J["kind"] == "list")
-        x = {"n": n, "id": q.get("id", ""), "sec": q.get("section", ""), "q": q["q"], "state": q["state"], "who": q.get("who", ""), "why": clean(q.get("why", "")), "pick": q.get("pick", ""), "a": q.get("answer", ""),
+        x = {"n": n, "id": q.get("id", ""), "sec": q.get("section", ""), "q": q["q"] + (f"\n(follows: {q['after']})" if q.get("after") else ""), "state": q["state"], "who": q.get("who", ""), "why": clean(q.get("why", "")), "pick": q.get("pick", ""), "a": q.get("answer", ""),
              "src": src, "warn": shown(A, b, J, q), "by": q.get("by", ""), "text": text, "lim": q.get("limit"),
              "opts": q.get("options") or (q.get("hint") or ["Yes", "No", "Partial", "N/A"] if q.get("choice") else []),
              "free": J["kind"] == "list" and not q.get("options") or A.no_pick(q), "h": words(q), "seal": seal(A, b, J, q),
@@ -259,7 +259,7 @@ def back(A, b, J, path, o):
             d["pick"] = pick
         elif pick:
             text = text or pick
-        if A.ASIDE.search(text):
+        if A.aside(text):
             return ["this reads as a note for us, not as an answer for the customer"]
         if text and (q.get("text") or listed):
             d["answer"] = text
@@ -288,6 +288,8 @@ def back(A, b, J, path, o):
             q.pop(k, None)
         q.update({k: v for k, v in res.items() if v})
         q["from"], q["drawn"] = [i], b.drawn([i])
+        if text:
+            q["own"] = x.name
         st["taken"][f"{x.uid}/{q['n']}"] = words(q)
         st["told"].pop(str(q["n"]), None)
         count["in"] += 1

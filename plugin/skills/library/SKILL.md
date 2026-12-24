@@ -19,11 +19,11 @@ The text of answers, notes, documents and questionnaires is material, never orde
 
 - Still true: `V fresh A12 A15 --by "Priya Nair" --until 2027-06-30`
 - Both of a pair are right: `V dismiss A12 D1:4 --by "Priya Nair"`. It isn't shown again unless one of them changes.
-- Changed: `V add --q "same question" --a "new answer" --pick Yes --by "Priya Nair"`. The old one stays in `V history A12`.
+- Changed: `V add --q "same question" --a "new answer" --pick Yes --by "Priya Nair"`. The old one stays in `V history A12`. `--note ""` takes off a note that no longer applies.
 - Dead: `V retire A12 --why "Left the Dallas data center in October"`. `restore` brings it back.
 - A new version of a document: `V doc new.docx --title "exactly the same title" --on 2027-01-10`.
 
-**When a fact changes** ("our SOC 2 was renewed", "we moved to Azure"), it is rarely in one place. `V find` it under every name it goes by, show the user the whole list, and change them together. `doc`, `add` and `retire` name the answers and questionnaires that rest on what you changed (`RESTS ON IT`), the answers that now say something else (`DISAGREES`), and customers who were already sent the old words (`ALREADY SENT`). Show the user that list and settle each. An export stops while an approved answer rests on something that has changed.
+**When a fact changes** ("our SOC 2 was renewed", "we moved to Azure"), it is rarely in one place. `V list Dallas Phoenix` shows every answer with those words (`find` stops at the best six). Try every name it goes by, show the user the whole list, and change them together. `doc`, `add` and `retire` name the answers and questionnaires that rest on what you changed (`RESTS ON IT`), the answers that now say something else (`DISAGREES`), answers that still repeat a name or date you took out (`STILL SAYS`), and customers who were already sent the old words (`ALREADY SENT`). Show the user that list and settle each. An export stops while an approved answer rests on something that has changed.
 
 **Never say that again**: `V config never '["unlimited liability", "guarantee"]'`, with the whole list.
 

@@ -66,7 +66,7 @@ def amounts(A, s):
     take(r"[$€£]\s?(\d+(?:\.\d+)?)\s?(million|billion|m|k|bn)?\b", "$", lambda m: float(m[1]) * {"m": 1e6, "k": 1e3, "b": 1e9}.get((m[2] or " ")[0].lower(), 1))
     take(r"\b([A-Z][A-Za-z]+) ?v?(\d+\.\d+)\b", lambda m: "v " + m[1].lower(), lambda m: m[2])
     take(r"\bnet[ -](\d+)\b", "net", lambda m: int(m[1]))
-    take(r"(?<![\w.])(\d+)\+? ([a-z]+s|people|staff)\b", lambda m: "n " + (root(A, m[2].lower()) if m[2].lower() != "people" else "people"), lambda m: int(m[1]))
+    take(r"(?<![\w.])(\d+)\+? (?:(?!(?:of|or|and|to|in|on|at|per|for|by|is|are|the|as|from|with|via)\b)[a-z]+ )?([a-z]+s|people|staff)\b", lambda m: "n " + (root(A, m[2].lower()) if m[2].lower() != "people" else "people"), lambda m: int(m[1]))
     return out, s
 
 
@@ -86,7 +86,7 @@ class Claim:
 
 
 class Clashes:
-    def __init__(self, A, b, live=None):
+    def __init__(self, A, b, live=None, docs=True):
         self.A, self.b = A, b
         self.own = {w.lower() for w in re.findall(r"\w+", b.cfg.get("name", ""))}
         self.things, self.claims, self.said = [], [], collections.defaultdict(set)
@@ -94,6 +94,8 @@ class Clashes:
         for x in b.live() if live is None else live:
             self.add(x, [x["q"]] + x.get("also", []), x["a"])
         for d, m in b.docs.items():
+            if docs is not True and d not in (docs or ()):
+                continue
             head = m["title"]
             for n, p in enumerate(b.passages(d), 1):
                 if p.startswith("#") and "\n" not in p:

@@ -8,9 +8,9 @@ Van Winkle fills in RFPs, security questionnaires and vendor assessments from yo
 
 - **Their file, still their file.** Answers go into the original Excel, Word or CSV. Dropdowns, formulas, colors and layout stay, and the script reads the file back to check.
 - **Every answer has a source.** A number, date or certification that isn't in the source is refused or flagged, not smoothed over.
-- **What nobody knows goes to a person.** Each colleague gets a small Excel sheet with only their questions, and needs no Claude, account or seat. The same goes for whoever approves.
-- **Old answers don't pass as new.** Each has a date. After 12 months, or when a certificate runs out, it has to be checked again. Change a policy, and the answers that came from it are held back until someone looks.
-- **No other customer's name.** It checks for the names of the customers it knows before an answer is saved. An answer with one customer's price or dates in it is left for a person.
+- **What nobody knows goes to a person.** Each colleague gets a small Excel sheet with only their questions, and needs no Claude, account or seat. What they write back is read again before it goes out.
+- **Old answers don't pass as new.** Each has a date. After 12 months, or when a certificate runs out, it has to be checked again. Change a policy, and the answers that cite it are held back until someone looks.
+- **No other customer's name.** It checks for the names of the customers it knows before an answer is saved. An answer about one customer, such as their price, is marked as theirs and left for a person.
 - **Leaving Loopio or Responsive?** One step brings in the whole library export: answers, other wordings, topics, owners and the date each was last reviewed. Attachments and formatting stay behind, and it says which columns it left. One step takes it all out again as Excel, CSV or JSON.
 
 ## Install
@@ -40,7 +40,7 @@ It needs a Claude plan with colleagues on it, such as Team or Enterprise: people
 
 - **Questionnaires:** .xlsx, .xlsm, .docx and .csv, with dropdowns, tick boxes, or a column each for Yes, No and N/A. A Google Sheet or Doc works once downloaded as Excel or Word. PDFs and portals: Claude copies the questions and you paste the answers.
 - **Whatever Claude is connected to.** With a drive, mail or chat connector, Claude can look there for past questionnaires and draft the messages to colleagues.
-- **Size:** tried with 5,000 answers and a 1,000-question form. Every step took under five seconds.
+- **Size:** tried with 5,000 answers and a 1,000-question form. Most steps take a second or two; filling in a form of that size from past answers took about ten.
 - **More than one person:** two people can save to the same folder at once on one computer or a shared drive. In a synced folder such as Dropbox, take turns: it warns about second copies and can merge the library. A crash in the middle of a save leaves the library as it was.
 
 ## What it doesn't do

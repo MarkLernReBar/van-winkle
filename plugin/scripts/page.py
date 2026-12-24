@@ -18,7 +18,7 @@ def write(A, b, J, out):
                     src[i] = {"where": "retired since", "old": True, "text": "", "by": ""}
     clash = b.clashes()
     data = {"name": b.cfg["name"], "today": str(A.today()), "job": J and {"customer": J["customer"], "due": J.get("due"), "sent": J.get("sent")}, "qs": qs, "src": src, "lib": lib,
-            "uneven": A.uneven(J) if J else [], "clash": [[x["id"], y["id"], w] for x, y, w in clash], "said": {y["id"]: [y["q"], y["a"]] for p in clash for y in p[:2] if y.get("doc")},
+            "uneven": A.uneven(J, b) if J else [], "clash": [[x["id"], y["id"], w] for x, y, w in clash], "said": {y["id"]: [y["q"], y["a"]] for p in clash for y in p[:2] if y.get("doc")},
             "docs": [{"title": d["title"], "on": d["on"], "due": b.due(d), "old": b.stale(d)} for d in b.docs.values()]}
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "look.css"), encoding="utf-8") as f:

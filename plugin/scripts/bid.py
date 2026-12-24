@@ -812,6 +812,7 @@ def check(b, r, d, who=None):
     for k in KEYS | {"unit"}:
         r.pop(k, None) if k != "n" else None
     r.update({k: (v.strip() if isinstance(v, str) else v) for k, v in x.items() if v not in ("", None, [])})
+    r["drawn"] = b.drawn(r.get("from", []))
 
 
 def plain(t):
@@ -979,7 +980,7 @@ def cover(J, B):
 
 def backing(b, r):
     """(is it backed by something in date that says so, what a person should look at)"""
-    look, texts, old = [], [], False
+    look, texts, old = [A.change(m) for m in b.moved(r)], [], bool(b.moved(r))
     for i in r.get("from", []):
         try:
             t, where, stale, x = b.source(i)

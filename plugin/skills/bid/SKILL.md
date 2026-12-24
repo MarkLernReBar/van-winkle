@@ -62,4 +62,4 @@ Then your recommendation, as a file for `V bid <job> advice.json`:
 
 `V matrix <job> --out matrix.xlsx` makes a sheet for the team. `V matrix <job> --back matrix.xlsx --by "Dana Reyes"` takes it in, by whoever filled it in, and says what it refused.
 
-If they bid, go on with the respond skill: `V open` with the same customer uses this same job (give `--name <job>` if they have several). No form with questions? Put the place in the proposal that covers each row in `where`. Before anything is sent, go through `V matrix <job> --show uncovered`.
+If they bid, go on with the respond skill: `V open` with the same customer uses this same job (give `--name <job>` if they have several). No form with questions? Put the place in the proposal that covers each row in `where`. A row changes only when you set `meets` or `where`, so do that again for rows answered since. Before anything is sent, go through `V matrix <job> --show uncovered`.

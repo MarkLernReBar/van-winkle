@@ -198,8 +198,8 @@ def gist_id(s):
 
 
 def stem(w):
-    if w in SAME:
-        return SAME[w]
+    if w in SAME or w[-1:] == "s" and w[:-1] in SAME:
+        return SAME.get(w) or SAME[w[:-1]]
     b = w
     for e in ("ations", "ation", "ingly", "ings", "ing", "ies", "ed", "es", "s", "ly"):
         if b.endswith(e) and len(b) - len(e) >= 4:
@@ -481,7 +481,7 @@ def dropped(a, texts):
         return []
     for _, x in limited(a, texts):
         return [f"leaves out a limit in the source: \"{short(x, 120)}\""]
-    for m in re.finditer(r"\b(?:all|every|any) (?:of )?(?:our |the )?([a-z]{3,})\b", a, re.I):
+    for m in re.finditer(r"\b(?:all|every|any) (?:of )?(?:our |the )?(?!" + UNIT.replace("(", "(?:") + r")([a-z]{3,})\b", a, re.I):
         w = set(words(m[1]))
         L = [x for t in texts for x in sentences(t) if w and w <= set(words(x))]
         if L and not any(re.search(r"\b(?:all|every|each|any|everyone|no)\b", x, re.I) for x in L):
@@ -536,7 +536,7 @@ FOLLOW = re.compile(r"\W*(?:(?:and )?if (?:yes|no|so|not|any|applicable|other|pa
 
 def follows(q):
     """"If yes, please describe" means nothing without the question before it."""
-    return bool(FOLLOW.match(q)) or not words(re.sub(r"\b(?:above|below|details?|comments?|additional|further|more|information|why|how|answer|response|elaborate|specify|same|attach|here)\b", "", q, flags=re.I))
+    return bool(FOLLOW.match(q)) or not re.search(r"\b(?:company|organi[sz]ation|services?|vendor|supplier|who|what)\b", q, re.I) and not words(re.sub(r"\b(?:above|below|details?|comments?|additional|further|more|information|why|how|answer|response|elaborate|specify|same|attach|here)\b", "", q, flags=re.I))
 
 
 def parents(L):
@@ -948,6 +948,8 @@ class Book:
                     out.append((i, was or "", now))
                 elif i not in seen and y.get("drawn"):
                     out += self.moved(y, seen + (i,))
+            elif not was and x.get("state") == "approved" and x.get("on") and self.docs.get(i.partition(":")[0], {}).get("on", "") > x["on"]:
+                out.append((i, "", self.says(i)))
             elif was and gist(was) != gist(self.says(i)) and not self.still(i, was):
                 ps = self.passages(i.partition(":")[0]) if i.partition(":")[0] in self.docs else []
                 w = set(words(was))
@@ -1628,6 +1630,23 @@ def real(name):
     return name
 
 
+DAY = r"\b(?:\d{1,2} )?(?:" + "|".join(MONTHS) + r")(?: \d{1,2},?)? 20\d\d\b"
+
+
+def echoes(b, was, now, ids):
+    """Answers that repeat a name or a date that a change took out, though they don't cite what was changed."""
+    out = collections.OrderedDict((m, 0) for m in re.findall(DAY, was) if m not in now)
+    starts = {m[1] for m in re.finditer(r"(?:^|[.!?:|]\s+|\n\W*)([A-Z]\w+)", was)}
+    for w in re.findall(r"\b[A-Z][a-z]{3,}\b", was):
+        if w not in MONTHS and w not in out and not re.search(rf"\b{w}\b", now, re.I) and (w not in starts or len(re.findall(rf"\b{w}\b", was)) > 1):
+            out[w] = 0
+    for w in list(out)[:8]:
+        L = [x["id"] for x in b.live() if x["id"] not in ids and re.search(rf"\b{re.escape(w)}\b", x["a"]) and not b.moved(x)]
+        n = [f"{J['name']} #{q['n']}" for J in jobs(b) if not J.get("sent") for q in J["questions"] if q["state"] in ("draft", "check", "approved") and re.search(rf"\b{re.escape(w)}\b", q.get("answer", ""))]
+        if L or n:
+            print(f"STILL SAYS \"{w}\", which this change took out: {', '.join(L[:20])}{f' and {len(L) - 20} more' if len(L) > 20 else ''}" + (f"{'; ' if L else ''}{', '.join(n[:12])}{f' and {len(n) - 12} more' if len(n) > 12 else ''}" if n else "") + ". Are they still true?")
+
+
 def unsent(b, customer, got):
     """(places in got, numbers by questionnaire) of answers that are only drafts here: a file made with --draft was never sent as it is."""
     at, out = set(), {}
@@ -1738,9 +1757,9 @@ OUT = ["ID", "Question", "Answer", "Compliance", "Alternate Questions", "Categor
 
 def untagged(s):
     """Answers in other tools are often kept as web page text."""
-    if not re.search(r"</?(p|div|br|span|ul|ol|li|strong|em|b|i|u|a|table|tr|td|th|h\d)\b[^<>]*>", s, re.I):
+    if not re.search(r"</?(p|div|br|span|ul|ol|li|strong|em|b|i|u|a|table|tr|td|th|h\d|s|strike|del)\b[^<>]*>", s, re.I):
         return html.unescape(s).strip() if re.search(r"&(amp|nbsp|lt|gt|quot|#\d+);", s) else s.strip()
-    s = re.sub(r"\s+", " ", re.sub(r"<(style|script)\b.*?</\1>|<!--.*?-->", "", s, flags=re.I | re.S))
+    s = re.sub(r"\s+", " ", re.sub(r"<(style|script|s|strike|del)\b[^<>]*>.*?</\1>|<!--.*?-->", "", s, flags=re.I | re.S))
     s = re.sub(r"<a\b[^<>]*href=[\"'](https?://[^\"']+)[\"'][^<>]*>(.*?)</a>", lambda m: m[2] if m[1] in m[2] else f"{m[2]} ({m[1]})", s, flags=re.I)
     s = re.sub(r"<li\b[^<>]*>", "\n- ", s, flags=re.I)
     s = re.sub(r"</t[dh]>\s*(?=<t[dh])", " | ", s, flags=re.I)
@@ -1847,6 +1866,8 @@ def merge(b, path):
             have[key(e)] -= 1
             continue
         i, kv, before = moved.get(e["id"], e["id"]), dict(e["set"]), len(b.new)
+        if kv.get("drawn"):
+            kv["drawn"] = {moved.get(k, k): v for k, v in kv["drawn"].items()}
         if "q" in kv:  # an answer that was first given in the copy
             what, i, old = add_item(b, kv.pop("q"), kv.pop("a"), kv.pop("pick", ""), kv.pop("source"), kv.pop("on"), **kv)
             moved[e["id"]] = i
@@ -2046,6 +2067,7 @@ def doc(o):
     title = o.title or os.path.basename(o.file)
     i = next((k for k, v in b.docs.items() if v["title"] == title), None) or f"D{max([int(k[1:]) for k in b.docs] or [0]) + 1}"
     text = "\n\n".join(ps) + "\n"
+    was = "\n\n".join(b.passages(i)) if i in b.docs else ""
     put(b.p("sources", i + ".txt"), text)
     b._pages = {}
     new = i not in b.docs
@@ -2053,6 +2075,7 @@ def doc(o):
     save(b.p("sources", "index.json"), b.docs)
     print(f"{i} {title}: {many(len(ps), 'passage')}, {'added' if new else 'replaced'}. Good until {b.due(b.docs[i])}. In an answer, cite the passage that says it, such as {i}:{min(2, len(ps))}")
     ripple(b, {i})
+    echoes(b, was, text, set())
 
 
 def add(o):
@@ -2069,8 +2092,15 @@ def add(o):
         raise Bad(f"{i} is newer than that. It says: {short(old['a'])}")
     b.commit()
     print(f"{i} {what}" + (f". It was: {short(old['a'])}" if old else "") + (f". Already out of date: it was good until {b.due(b.items[i])}" if b.stale(b.items[i]) else ""))
+    if o.note is not None and o.note != b.items[i].get("note", ""):
+        b.write(i, note=o.note)
+        b.commit()
+    elif what == "changed" and b.items[i].get("note"):
+        print(f"It still has this note, which may be about the old answer: {short(b.items[i]['note'], 200)}. To take it off: add again with --note \"\"")
     if what != "same":
         ripple(b, {i})
+    if old and what == "changed":
+        echoes(b, old["a"], b.items[i]["a"], {i})
 
 
 def edit(o):
@@ -2165,23 +2195,11 @@ def turned(q, p):
 
 
 def at_odds(b, hits, q):
-    """Two sources on the same thing with different numbers, in one line."""
-    want, got = set(words(q)), []
-    for i, e in hits:
-        if e == "loose":
-            continue
-        t, _, old, x = b.source(i)
-        for l in sentences(x["a"] if x else t):
-            w = set(words(l + (" " + x["q"] if x else "")))
-            n = {length(k): v for k, v in facts(l).items() if re.match(r"(?:every )?[\d.]+ (?!#|month @)|every ", k)}
-            if n and len(w & want) >= min(2, len(want)):
-                got.append((i, old, w & want, n))
-    for k, (i, old, w, f) in enumerate(got):
-        for j, late, v, g in got[k + 1:]:
-            how = lambda n: {x[0] if isinstance(x, tuple) else x.split(" ")[-1] for x in n}
-            if i != j and len(w & v) >= min(2, len(want)) and len(w & v) >= .6 * max(len(w), len(v)) and not set(f) & set(g) and how(f) & how(g):
-                say = lambda i, n, old: f"{i} says {', '.join(' '.join(x.split()) for x in list(n.values())[:3])}{' and is out of date' if old else ''}"
-                return f"  DIFFERENT NUMBERS: {said(say(i, f, old))}; {said(say(j, g, late))}. Use the one that is in date and about what they ask, or ask a person"
+    """Two of the sources shown contradict each other, in one line."""
+    ids = {i for i, _ in hits}
+    for x, y, why in clash.Clashes(sys.modules[__name__], b, [b.items[i] for i in ids if i in b.items], docs={i.partition(":")[0] for i in ids}).pairs():
+        if {x["id"], y["id"]} <= ids:
+            return f"  THESE DISAGREE: {x['id']} and {y['id']}, {why}. Use the one that is in date and about what they ask, or ask a person"
     return ""
 
 
@@ -2200,6 +2218,8 @@ def find(o):
         print(odd)
     if not hits:
         print("Nothing in the library or the documents mentions this")
+    elif len(hits) >= o.n:
+        print(f"The {o.n} best only. For every answer with these words: list {' '.join(map(shlex.quote, sorted(set(re.findall(r'[^\W_]{3,}', q)) - STOP)[:6]))}")
 
 
 def list_(o):
@@ -2408,7 +2428,7 @@ def second(b, J):
         mine, src = [], [f"R{q['n']}" if i == f"R{k['n']}" else i for i in k["from"]]
         if k.get("reply"):
             b.replies[f"R{q['n']}"] = k["reply"]
-        res = check(b, J, q, {"n": q["n"], "pick": k.get("pick", "") if q.get("choice") or J["kind"] == "list" else "", "answer": k.get("answer", ""), "from": src, "more": {c: v for c, v in (k.get("extra") or {}).items() if c in (q.get("more") or {})}}, mine)
+        res = check(b, J, q, {"n": q["n"], "pick": k.get("pick", "") if q.get("choice") or J["kind"] == "list" else "", "answer": k.get("answer", ""), "from": src, "more": {c: v for o_, v in (k.get("extra") or {}).items() for c, m in (q.get("more") or {}).items() if m["head"] == ((k.get("more") or {}).get(o_) or {}).get("head")}}, mine)
         if mine:
             continue
         res["far"] = ""  # someone saw that it fits when they approved it
@@ -2617,10 +2637,12 @@ def fresh_same(b, q, name):
         if op:
             pick = next((v for v in op if v.lower() == (pick or "").lower()), None) or next((v for v in op if lean(v) and lean(v) == lean(pick, text)), None)
             if not pick or sum(lean(v) == lean(pick) for v in op) > 1 and pick.lower() != (x.get("pick") or "").lower():
-                return None
+                if not no_pick(q):
+                    return None
+                pick = ""
         elif q.get("choice"):
             pick = pick or {"yes": "Yes", "no": "No", "na": "N/A"}.get(lean("", text), "")
-            if not pick:
+            if not pick and not no_pick(q):
                 return None
         else:
             if pick and same(text) != same(pick) and lean("", text) != lean(pick):
@@ -2674,6 +2696,8 @@ def check(b, J, q, d, bad):
             bad.append(f"{n}: {e}")
             return None
         texts.append(named(t, J["customer"]))
+        if x and x.get("about") and J["customer"] not in x["about"].split(", "):
+            flags.append(f"{i} is about one customer, {x['about']}, and not about this one")
         came.append(x)
         if x and str(i) != "new" and theirs_only(x) and x["source"] != f"Sent to {J['customer']}" and len(set(words(a)) & set(words(theirs_only(x)))) > len(set(words(theirs_only(x)))) / 2:
             flags.append(for_a_person(b, J, dict(x, a=theirs_only(x))))
@@ -2686,7 +2710,7 @@ def check(b, J, q, d, bad):
         if x and x.get("note"):
             flags.append(f"{i} comes with a note: {short(x['note'], 200)}")
     free = {k: files.clean(v).strip() for k, v in (d.get("more") or {}).items() if not ((q.get("more") or {}).get(k) or {}).get("options")}
-    chosen = any(v.lower() == pick.lower() for v in q.get("options") or [])
+    chosen = any(v.lower() == pick.lower() for v in q.get("options") or q.get("hint") or [])
     ours = "\n".join(x for x in ([pick] if not chosen and pick.lower() not in MILD else []) + [a] if x)
     whose, asks = f"{b.cfg['name']} {J['customer']}", canon(q["q"])
     # a fact that only the source's question holds: "Do you hold ISO 27001?" "No."
@@ -2745,10 +2769,13 @@ def check(b, J, q, d, bad):
     every = "\n".join([ours, *free.values()])
     leak = b.leaks(every, J["customer"])
     if leak:
-        bad.append(f"{n}: names another customer: {', '.join(leak)}")
+        bad.append(f"{n}: names another customer: {', '.join(leak)}. If they agreed to be named, as a reference, add them to may_name: config may_name")
     for w in b.leaks(every, J["customer"], sure=False):
         if w not in leak:
             flags.append(f"may name another customer, {w}, unless that is just the word")
+    hole = re.search(r"\[(?:your |customer |company |project )?(?:name|title|phone|email|date|number|company|customer|amount|insert[^\]]*|xx+)\]|\{\{[^{}]*\}\}|<insert[^>]*>", a, re.I)
+    if hole:
+        bad.append(f"{n}: \"{hole[0]}\" still has to be filled in. Ask the user, or a colleague")
     for w in b.cfg.get("never", []):
         if re.search(r"(?<!\w)" + re.escape(fold(w)[0]) + r"(?!\w)", fold(every)[0], re.I):
             bad.append(f"{n}: says \"{w}\", which is on the never-say list")
@@ -2837,7 +2864,7 @@ def fill(o):
         if q.get("locked"):
             bad.append(f"{q['n']}: {q['locked']}")
             continue
-        keys = ("answer", "pick", "extra", "from", "flags", "far", "who", "why", "by")
+        keys = ("answer", "pick", "extra", "from", "flags", "far", "own", "who", "why", "by")
         if d.get("ask") and not d.get("answer") and not d.get("pick") or "skip" in d:
             for k in keys:
                 q.pop(k, None)
@@ -2948,7 +2975,7 @@ def next_(o):
     print(f"MORE: {left} still to do after these" if left > 0 else "That is all of them" if L else "Nothing left to do")
 
 
-def uneven(J):
+def uneven(J, b):
     """Answers in the same questionnaire that contradict each other."""
     L = [(q, set(words(q["q"])), set(re.findall(r"\w+", plainly(q["q"])))) for q in J["questions"] if q.get("answer") or q.get("pick")]
     out = []
@@ -2957,6 +2984,11 @@ def uneven(J):
         why = "" if (r ^ s) & OPPOSITE else disagree({"a": q.get("answer", ""), "pick": q.get("pick")}, {"a": p.get("answer", ""), "pick": p.get("pick")})
         if why:
             out.append((q["n"], p["n"], why))
+    seen = {x[:2] for x in out}
+    for x, y, why in clash.Clashes(sys.modules[__name__], b, [{"id": f"#{q['n']}", "n": q["n"], "q": whole(q), "a": q["answer"], "pick": q.get("pick", ""), "on": str(today())} for q in J["questions"] if q.get("answer")], docs=False).pairs():
+        m = tuple(sorted((x["n"], y["n"])))
+        if m not in seen:
+            out.append((*m, why))
     return out
 
 
@@ -3022,7 +3054,12 @@ def status(o):
         print("\nMATCHED BY MEANING, not by words. Does each source answer what they ask?")
         for q in L:
             print(f"  #{q['n']} {short(q['q'], 110)}\n      {short(q['far'], 130)}")
-    for x, y, why in uneven(J):
+    L = [q for q in J["questions"] if q["state"] in ("draft", "check") and q.get("own")]
+    if L:
+        print("\nIN A COLLEAGUE'S OWN WORDS. Read each as the customer will")
+        for q in L:
+            print(f"  #{q['n']} {short(q['q'], 110)}\n      {q['own']}: {('[' + q['pick'] + '] ') if q.get('pick') else ''}{short(q.get('answer', ''), 300)}")
+    for x, y, why in uneven(J, b):
         print(f"\nCONTRADICTION #{x} and #{y}: {why}")
 
 
@@ -3068,6 +3105,7 @@ def library_sheet(o, b):
     n, L = used(b), []
     for x in b.live():
         why = ([f"Out of date since {b.due(x)}"] if b.stale(x) else [f"Due on {b.due(x)}"] if b.due(x) <= str(today() + timedelta(45)) else []) + ([f"Another answer: {short(x['doubt'], 200)}"] if x.get("doubt") else []) + [change(m) for m in b.moved(x)] + disagree_[x["id"]]
+        why += [f"Note: {short(x['note'], 200)}"] if why and x.get("note") else []
         if why and (o.who.lower() in whose(x).lower()):
             L.append((x, why))
     if not L:
@@ -3095,7 +3133,7 @@ def library_back(o, b, s):
         elif ok == "yes" and not new or not ok and AGREES.fullmatch(new):
             fresh(b, i, o.by, "")
             got.append(i)
-        elif ok in ("changed", "") and new and not ASIDE.search(new) and not AGREES.fullmatch(new):
+        elif ok in ("changed", "") and new and not aside(new) and not AGREES.fullmatch(new):
             pick = x.get("pick", "")
             if {lean("", new), lean(pick)} == {"yes", "no"}:
                 bad.append(f"{i}: they wrote \"{short(new)}\", but the pick is {pick}. Ask, then: add with --pick")
@@ -3149,7 +3187,7 @@ def sheet(o):
             if (q.get("options") or q.get("choice")) and not no_pick(q):
                 lists[r, 4] = q.get("options") or q.get("hint") or ["Yes", "No", "Partial", "N/A"]
             cap = f"\n(at most {q['limit'][0]} {q['limit'][1]}s)" if q.get("limit") else ""
-            rows_.append([str(q["n"]), q["q"] + cap, known(b, J, q), "", "", ""])
+            rows_.append([str(q["n"]), q["q"] + (f"\n(follows: {q['after']})" if q.get("after") else "") + cap, known(b, J, q), "", "", ""])
         note = due + "Fill in the shaded cells. Write it the way the customer should read it. If you don't know, say who would. Save the file and send it back."
         data = files.workbook("Questions", f"{J['customer']}: {many(len(L), 'question')} for {o.who}", note, ASK, rows_, [6, 52, 42, 12, 62, 16], (4, 5, 6), lists)
     out = o.out or os.path.join(path, filename(f"{'Review' if o.review else 'Questions'} for {o.who}, {J['customer']}.xlsx"))
@@ -3161,11 +3199,20 @@ def sheet(o):
 AGREES = re.compile(r"(?:\W*\b(?:ok(?:ay)?|yes|yep|yeah|yup|fine|good|great|perfect|correct|right|agreed?|approved?|confirmed?|sounds|looks|it'?s|that'?s|this|is|all|as|to go|no changes?|nothing (?:else|more|to add|to change)|unchanged|lgtm|for me|from me|by me|with me|thanks?|thank you|go ahead|(?:leave|keep) (?:it|this))\b)+\W*", re.I)
 # "Use the DR plan, the other number was wrong": meant for us, not for the customer
 ASIDE = re.compile(r"\b(?:can|could|would|will) (?:you|someone|somebody)\b|^\W*(?:please|pls|use (?!of\b)|take (?!s\b)|copy|see (?:the|my|our|above|below|attached)|check|ask|reuse|draft|write|shorten|say|tell them|make it|don'?t say|do not say|remove|change (?:it|this|the)|update (?:it|this|the)|(?:sorry|busy|no time)\b)|\b(?:the|your|this|that) (?:draft|other (?:number|answer|one|figure))\b|\b(?:don'?t|do not|didn'?t|have no|haven'?t) (?:have )?(?:the )?time\b|\?\W*$", re.I)
+# "as per our MSA", "the usual", "12 I think": short, and nothing a customer can use
+VAGUE = re.compile(r"^\W*(?:it'?s in|in the|as per|per (?:our|the|policy)|(?:the )?same (?:as|answer)|like (?:last|before)|(?:the )?usual|standard (?:terms|answer|language)|already|refer to|leave|skip|not in writing|call me|me\b|later|as (?:discussed|before|above|usual)|whatever|depends|tb[cda]\b)|\b(?:i think|i guess|i'?d say|i believe|probably|maybe|not sure|no idea|call me|ask me|or so|leave (?:it )?blank|last (?:year|time)|see attached|attached|as before|as usual|the usual)\b", re.I)
+
+
+def aside(s):
+    """A reply that is meant for us and not for the customer."""
+    s = str(s).replace("’", "'")
+    return bool(ASIDE.search(s) or len(s.split()) <= 14 and VAGUE.search(s))
 
 
 def hold(b, q, by, pick, text, until, say):
     """Keeps a reply next to the draft it is about, for a person or Claude to make one answer of. fill can cite it as R12, with 12 the question's number."""
-    q["reply"] = {"by": by, "on": str(today()), "pick": pick, "text": text or pick, **({"until": until} if until else {})}
+    was = (q.get("reply") or {}).get("text", "")
+    q["reply"] = {"by": by, "on": str(today()), "pick": pick, "text": (text or pick) + (f"\nBefore that: {was}" if was and same(was) not in same(text or pick) else ""), **({"until": until} if until else {})}
     b.replies[f"R{q['n']}"] = q["reply"]
     q["flags"] = [x for x in q.get("flags", []) if not x.startswith((by, "waiting for "))] + [f"{by} wrote: \"{(f'[{pick}] ' if pick and pick != text else '') + short(text or pick, 400)}\". {say}"]
     q["state"] = "check"
@@ -3207,6 +3254,10 @@ def back(o):
             continue
         if review:
             ok, new = s.get(r, 7).lower(), s.get(r, 8)
+            if q["state"] == "approved" and (ok in ("no", "changed") or new):
+                hold(b, q, o.by, "", new or "No", "", f"It was approved by {q.get('by')} before that, and isn't any more. Settle it, then approve it again")
+                both.append(f"#{num} {q['flags'][-1]}")
+                continue
             if q["state"] not in ("draft", "check"):
                 left.append(f"#{num} is no longer a draft")
                 continue
@@ -3216,7 +3267,7 @@ def back(o):
             if new and ok in ("changed", ""):
                 pick, a, until = q.get("pick", ""), new, ""
                 off = otherwise(b, q, a, pick)
-                why = "It is not an answer for the customer" if AGREES.fullmatch(a) or ASIDE.search(a) else f"But the pick says {pick}" if {lean("", a), lean(pick)} == {"yes", "no"} else f"But {off[0]}" if off else ""
+                why = "It is not an answer for the customer" if AGREES.fullmatch(a) or aside(a) else f"But the pick says {pick}" if {lean("", a), lean(pick)} == {"yes", "no"} else f"But {off[0]}" if off else ""
                 if why:
                     hold(b, q, o.by, "", a, "", f"{why}. Write it again with fill, from R{num}")
                     both.append(f"#{num} not approved. {q['flags'][-1]}")
@@ -3236,7 +3287,8 @@ def back(o):
                 continue
             else:
                 if ok == "yes":
-                    bad.append(f"#{num}: marked Yes, but with another answer next to it. Ask which one")
+                    hold(b, q, o.by, "", new, "", "They marked it Yes as well. Ask which one they mean, or make one answer of both with fill")
+                    both.append(f"#{num} not approved. {q['flags'][-1]}")
                 elif ok == "no" or ok == "changed":
                     q["flags"] = [x for x in q.get("flags", []) if not x.startswith(o.by)] + [f"{o.by} says no" + (f": {new}" if new else "")]
                     q["state"] = "check"
@@ -3282,7 +3334,7 @@ def back(o):
             hold(b, q, o.by, pick, a, until, (f"But {off[0]}. " if off else "") + f"Make one answer of this and the draft with fill, from R{num} and the draft's own source, or keep the draft")
             both.append(f"#{num} {q['flags'][-1]}")
             continue
-        if not review and ASIDE.search(a):
+        if not review and (aside(a) or a and AGREES.fullmatch(a) and q.get("text") and not re.match(r"\W*yes\b", a, re.I)):
             left.append(f"#{num} {o.by} wrote \"{short(a, 200)}\", which is for us and not for the customer. It still waits for an answer")
             continue
         d = {"n": q["n"], "from": ["new"]}
@@ -3310,10 +3362,12 @@ def back(o):
             continue
         lq, la, about = masked(b, called[q["n"]], a or pick, [J["customer"]])
         what, i, old = add_item(b, lq, la, pick, f"{o.by} said", str(today()), by=o.by, until=until, about=about)
-        for k in ("answer", "pick", "from", "flags", "far", "who", "why", "by"):
+        for k in ("answer", "pick", "from", "flags", "far", "own", "who", "why", "by"):
             q.pop(k, None)
         q.update({k: v for k, v in res.items() if v})
         q["from"], q["drawn"] = [i], b.drawn([i])
+        if a and not review:
+            q["own"] = o.by
         if review:
             approved(b, q, o.by)
         got += 1
@@ -3356,7 +3410,7 @@ def approve(o):
             if b.moved(q) and (want is None or not o.over):
                 off.append((q["n"], why))
                 continue
-            if want is None and q.get("far"):
+            if want is None and (q.get("far") or q.get("own")):
                 continue
             approved(b, q, o.by)
             done += 1
@@ -3371,6 +3425,9 @@ def approve(o):
     far = [str(q["n"]) for q in J["questions"] if q["state"] == "draft" and q.get("far") and q["n"] not in dict(off)]
     if want is None and far:
         print(f"Matched by meaning and not approved: {' '.join(far)}. Once someone has seen that each source fits, approve them by number")
+    own = [str(q["n"]) for q in J["questions"] if q["state"] == "draft" and q.get("own") and q["n"] not in dict(off)]
+    if want is None and own:
+        print(f"In a colleague's own words and not approved: {' '.join(own)}. Read each as the customer will (status shows them), then approve them by number")
     print(count(J))
 
 
@@ -3397,7 +3454,10 @@ def export(o):
         leak = b.leaks("\n".join([q.get("answer", ""), "" if q.get("pick") in (q.get("options") or []) else q.get("pick", ""), *(q.get("extra") or {}).values()]), J["customer"])
         if leak:
             raise Bad(f"#{q['n']} names another customer: {', '.join(leak)}. Nothing was written")
-    uv = uneven({"questions": L})
+        said_ = [w for w in b.cfg.get("never", []) if re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", "\n".join([q.get("answer", ""), q.get("pick", ""), *(q.get("extra") or {}).values()]), re.I)]
+        if said_ and not o.draft:
+            raise Bad(f"#{q['n']} says \"{said_[0]}\", which is on the never-say list. Nothing was written")
+    uv = uneven({"questions": L}, b)
     if J["kind"] == "list":
         out = o.out or os.path.join(path, J["name"] + (", DRAFT" if o.draft else "") + ".docx")
         if out.endswith(".csv"):
@@ -3466,6 +3526,9 @@ def export(o):
         print(f"WORDS BUT NO PICK: {', '.join(bare)}. If they insist on every cell, ask the user what to put")
     if left:
         print(f"LEFT BLANK: {', '.join('#' + str(n) for n in left)}")
+    for q in J["questions"]:
+        if q["state"] == "skip":
+            print(f"SKIPPED #{q['n']} {short(q['q'], 80)}" + (f": {short(q['why'], 120)}" if q.get("why") else ""))
     for x, y, why in uv:
         print(f"CONTRADICTION #{x} and #{y}: {why}")
     bid.line(path, J)
@@ -3514,7 +3577,7 @@ def verify(old, new, put_in):
 def keep(o):
     b = Book(o.dir)
     path, J = job(b, o.job)
-    n, called, off = collections.Counter(), shelf(J), []
+    n, called, off, short_ = collections.Counter(), shelf(J), [], []
     for q in J["questions"]:
         if q["state"] != "approved":
             continue
@@ -3537,11 +3600,18 @@ def keep(o):
                 b.write(x["id"], on=max(min(x["on"], str(today())), q["on"]), by=q["by"], source=f"Sent to {J['customer']}", **({"until": ""} if b.stale(x) and x.get("until") else {}))
             n["used again"] += 1
             continue
+        t = next((x for x in src if x in b.twins(lq)), None)
+        if t and lean(t.get("pick"), t["a"]) in (lean(pick, a), "") and len(la) < .8 * len(t["a"]) and set(words(la)) <= set(words(t["a"] + " " + t["q"])) | {"yes", "no"}:
+            n["used again"] += 1
+            short_.append(f"#{q['n']}")
+            continue
         until = min([x["until"] for x in src if x.get("until")] + [b.replies[i]["until"] for i in q["from"] if i in b.replies and b.replies[i].get("until")], default="")
         what, i, old = add_item(b, lq, la, pick, f"Sent to {J['customer']}", q["on"], by=q["by"], topic=b.mask(q.get("section", ""), J["customer"]), until=until, about=about, stack=next((x["stack"] for x in src if x.get("stack")), ""), drawn={k: v for k, v in (q.get("drawn") or {}).items() if k not in {x["id"] for x in b.twins(lq)}})
         n[what] += 1
         if what == "changed":
             print(f"{i} CHANGED {short(old['q'], 80)}\n   was: {short(old['a'])}\n   now: {short(a or pick)}")
+    if short_:
+        print(f"A shorter form of what the library says, so the library keeps its own: {' '.join(short_)}")
     for q in J["questions"]:  # the library now says what was approved here
         if q["state"] == "approved" and q["n"] not in dict(off) and "drawn" in q:
             q["drawn"], q["seq"] = b.drawn(q["from"]), len(b.log)
@@ -3561,6 +3631,12 @@ def forget(o):
     d = job_dir(b, o.job)
     if not load(os.path.join(d, "live.json"), {"down": 1}).get("down"):
         print("NOTE: its live page is still up, with the questions and answers on it. Only deleting the page takes it down")
+    for x in os.listdir(d):
+        x = os.path.join(d, x)
+        if os.path.isdir(x):
+            shutil.rmtree(x)
+        elif os.path.basename(x) != "job.json":
+            os.remove(x)
     shutil.rmtree(d)
     if os.path.exists(b.p("answers.html")):  # a page made earlier may show it. view makes it again
         os.remove(b.p("answers.html"))
@@ -3671,7 +3747,7 @@ def main(argv=None):
     cmd("import", import_, ("file", {}), ("--from", dict(dest="source", required=True, help="the tool it comes from, such as Loopio")), ("--dates", dict(help="a second export of the same library that has the review dates")), ("--on", dict(help="for answers without a date of their own")), LK, num(8))
     cmd("export-library", export_library, ("--out", dict(required=True, help="a file ending in .xlsx, .csv or .json")))
     cmd("doc", doc, ("file", {}), ("--title", {}), ON, UN)
-    cmd("add", add, ("--q", dict(required=True)), ("--a", dict(required=True)), ("--pick", {}), BY, ("--source", {}), ("--on", dict(default="today")), UN)
+    cmd("add", add, ("--q", dict(required=True)), ("--a", dict(required=True)), ("--pick", {}), BY, ("--source", {}), ("--on", dict(default="today")), UN, ("--note", dict(help="shown to whoever uses the answer")))
     for w in ("retire", "restore", "fresh", "history"):
         cmd(w, edit, ("id", dict(nargs="+")), ("--why", {}), BY, UN)
         S.choices[w].set_defaults(what=w)

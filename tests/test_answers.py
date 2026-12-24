@@ -285,7 +285,7 @@ class People(Case):
 
     def test_what_a_colleague_gets_wrong(self):
         self.run_("sheet", "meridian", "Priya Nair", "--out", self.p)
-        self.write(self.p, {(5, 4): "Maybe", (5, 5): "Soon.", (6, 4): "Yes", (6, 5): "Same as Harbor.", (7, 2): "Another question?", (7, 5): "Yes"})
+        self.write(self.p, {(5, 4): "Maybe", (5, 5): "Soon.", (6, 4): "Yes", (6, 5): "We do it for Harbor every day.", (7, 2): "Another question?", (7, 5): "Yes"})
         n = len(self.book().items)
         t = self.run_("back", "meridian", self.p, "--by", "Priya Nair", ok=False)
         for w in ("has to be one of", "names another customer", "can't be matched"):

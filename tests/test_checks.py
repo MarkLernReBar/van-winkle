@@ -196,13 +196,12 @@ class Shown(Base):
         self.assertLess(t.index("D1:1"), t.index("OUT OF DATE"))
 
     def test_headings_and_different_numbers(self):
-        self.add("Will you notify us of a security incident within 24 hours?", "Yes. We notify customers of a security incident within 24 hours.", on="2025-06-01")
+        self.add("Will you notify us of a security incident within 24 hours?", "Yes. We notify customers of a security incident within 24 hours.", on="2026-06-01")
         self.doc("Incident policy", "Notification", "We notify customers of a security incident within 72 hours.", "# Roadmap", "Plan markup is coming in 2027.")
         self.assertIn("D1:4", self.run_("find", "roadmap"))
         self.assertIn('Under "Roadmap"', self.run_("find", "D1:4"))
         t = self.run_("find", "How fast do you notify customers of a security incident?")
-        self.assertEqual(t.count("DIFFERENT NUMBERS"), 1)
-        self.assertLess(t.index("72 hours"), t.index("24 hours"))
+        self.assertEqual(t.count("THESE DISAGREE"), 1)
 
     def test_careful_only_for_opposites(self):
         self.assertIn("inside", A.turned("Is data stored inside the US?", "Is data stored outside the US?"))
