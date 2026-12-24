@@ -11,21 +11,22 @@ description: >
 
 `V` is `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/answers.py" --dir <folder with vanwinkle.json>`.
 
-`V upkeep` (`--n 100` for more than the first 20 of each) lists what disagrees, what is out of date and what will be soon. An answer is good for 12 months from the day it was last sent or checked, or to its `--until` date.
+`V upkeep` (`--n 100` for more than the first 20 of each) lists what disagrees, what rests on something that has changed, what is out of date and what will be soon, the most used first. An answer is good for 12 months from the day it was last sent or checked, or to its `--until` date. It compares numbers, dates and yes or no, between answers and with the documents. A contradiction in plain words it won't see, so look for those yourself when you read a topic.
 
-**Work it in this order:** disagreements, then out-of-date answers that come up often, then the rest. Group them by the person who would know and write that person one message, each answer quoted, asking "still true?". Never check an answer yourself: only a person can say it is still true.
+**Work it in this order:** disagreements, then `ITS SOURCE CHANGED`, then out-of-date answers, then the rest. Group them by the person who would know (`V upkeep --owner "Priya Nair"`) and write that person one message, each answer quoted, asking "still true?". More than a few? `V sheet library "Priya Nair"` makes a file to go with it, with Yes, Changed or No beside each, and `V back library file.xlsx --by "Priya Nair"` takes it in. Never check an answer yourself: only a person can say it is still true.
 
-- Still true: `V fresh A12 --by "Priya Nair" --until 2027-06-30`
+- Still true: `V fresh A12 A15 --by "Priya Nair" --until 2027-06-30`
+- Both of a pair are right: `V dismiss A12 D1:4 --by "Priya Nair"`. It isn't shown again unless one of them changes.
 - Changed: `V add --q "same question" --a "new answer" --pick Yes --by "Priya Nair"`. The old one stays in `V history A12`.
 - Dead: `V retire A12 --why "Left the Dallas data center in October"`. `restore` brings it back.
 - A new version of a document: `V doc new.docx --title "exactly the same title" --on 2027-01-10`.
 
-**When a fact changes** ("our SOC 2 was renewed", "we moved to Azure"), it is rarely in one place. `V find` it under every name it goes by, show the user the whole list, and change them together. Check open questionnaires too: `V status`.
+**When a fact changes** ("our SOC 2 was renewed", "we moved to Azure"), it is rarely in one place. `V find` it under every name it goes by, show the user the whole list, and change them together. `doc`, `add` and `retire` name the answers and questionnaires that rest on what you changed (`RESTS ON IT`), the answers that now say something else (`DISAGREES`), and customers who were already sent the old words (`ALREADY SENT`). Show the user that list and settle each. An export stops while an approved answer rests on something that has changed.
 
 **Never say that again**: `V config never '["unlimited liability", "guarantee"]'`, with the whole list.
 
-**Take it elsewhere.** `V export-library --out library.xlsx` (or .csv, or .json) writes every answer with its topic, owner, source and dates, for another tool, a backup or a colleague without Claude. It names the customers answers were sent to.
+**Take it elsewhere.** `V export-library --out library.xlsx` (or .csv, or .json) writes every answer with its topic, owner, source and dates, for another tool, a backup or a colleague without Claude, retired ones included and marked. It names customers: say so before it leaves the company.
 
-**More than one person.** The folder can sit in a shared drive. Two people on the same disk can work at once. A sync program can't always merge: if a command prints a NOTE about a second copy, run the `import` it gives. If the library won't open, `V repair` shows the damaged lines; show them to the user before `V repair --yes`.
+**More than one person.** The folder can sit in a shared drive. Two people on the same disk can work at once. A sync program can't always merge: if a command prints a NOTE about a second copy, do what it says: for the library that is the `import` it gives, which brings over retirements and notes too, and asks where the two differ. If the library won't open, `V repair` shows the damaged lines; show them to the user before `V repair --yes`.
 
 **Regular review.** Offer a monthly scheduled task: run `upkeep`, draft the messages, report only what needs someone. It must name the folder. Unattended, it changes nothing.

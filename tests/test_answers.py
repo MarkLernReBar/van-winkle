@@ -154,7 +154,7 @@ class Checks(Case):
             o.write(f.write({(s, 5, 4): "Yes", (s, 5, 5): "Data is deleted and Priya's team confirms it in writing."}))
         self.run_("back", "meridian", p, "--by", "Priya Nair")
         q = self.job("meridian")[n]
-        self.assertEqual((q["pick"], q["state"], q.get("who")), ("Yes", "draft", None))
+        self.assertEqual((q["pick"], q["state"], q.get("who"), q["reply"]["pick"]), ("Partial", "check", None, "Yes"))  # both kept, until someone makes one answer of them
         self.assertNotIn("WAITING", self.run_("status", "meridian"))
 
     def test_matched_by_meaning_is_shown_not_flagged(self):
@@ -336,7 +336,7 @@ class Files(Case):
         d = {"n": 1, "pick": "Yes", "answer": "Yes, we do.", "from": ["A1"], "more": {"D": "Mine"}}
         self.assertIn("D has to be one of", self.fill("caiq", d, ok=False))
         self.fill("caiq", dict(d, more={"D": "CSP-owned"}))
-        out = os.path.join(self.t, "c.xlsx")
+        out = os.path.join(self.t, "c DRAFT.xlsx")
         self.run_("export", "caiq", "--draft", "--out", out)
         self.assertEqual(files.read(out).sheets[0].get(3, 4), "CSP-owned")
 
@@ -372,7 +372,7 @@ class Files(Case):
         self.assertIn("own formulas", t)
         self.assertIn("customer's own use", t)
         self.run_("fill", "zed", "--same")
-        out = os.path.join(self.t, "o.xlsx")
+        out = os.path.join(self.t, "o DRAFT.xlsx")
         self.assertIn("read back and matching", self.run_("export", "zed", "--draft", "--out", out))
         self.assertEqual(files.read(out).sheets[0].get(3, 3), "Tidewell Inc")
 

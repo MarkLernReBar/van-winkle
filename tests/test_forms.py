@@ -98,7 +98,7 @@ class Forms(Case):
         self.n += 1
         kind = "csv" if isinstance(data, str) else "xlsx" if b"xl/workbook" in data else "docx"
         self.file = self.temp(f"f{self.n}.{kind}", data)
-        self.said = self.run_("open", self.file, "--customer", "Meridian", "--name", f"j{self.n}", *more, ok=ok)
+        self.said = self.run_("open", self.file, "--customer", f"Meridian {self.n}", "--name", f"j{self.n}", *more, ok=ok)
         return list(self.job(f"j{self.n}").values()) if ok and "--look" not in more else self.said
 
     def done(self, picks=None, words=True):
