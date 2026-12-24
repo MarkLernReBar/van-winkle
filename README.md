@@ -7,11 +7,11 @@ Wakes up the answers you've already written. Free, and it lives in Claude.
 Van Winkle fills in RFPs, security questionnaires and vendor assessments from your own past answers and policies, in the customer's own file.
 
 - **Their file, still their file.** Answers go into the original Excel, Word or CSV. Dropdowns, formulas, colors and layout stay, and the script reads the file back to check.
-- **Every answer has a source.** A number, date or certification that isn't in the source is refused, not smoothed over.
+- **Every answer has a source.** A number, date or certification that isn't in the source is refused or flagged, not smoothed over.
 - **What nobody knows goes to a person.** Each colleague gets a small Excel sheet with only their questions, and needs no Claude, account or seat. The same goes for whoever approves.
-- **Old answers don't pass as new.** Each has a date. After 12 months, or when a certificate runs out, it has to be checked again.
-- **No other customer's name.** Names of the customers it knows are taken out when an answer is learned and checked for before one is saved.
-- **Leaving Loopio or Responsive?** One step brings in the whole library export: answers, other wordings, topics, owners and the date each was last reviewed. One step takes it all out again as Excel, CSV or JSON.
+- **Old answers don't pass as new.** Each has a date. After 12 months, or when a certificate runs out, it has to be checked again. Change a policy, and the answers that came from it are held back until someone looks.
+- **No other customer's name.** It checks for the names of the customers it knows before an answer is saved. An answer with one customer's price or dates in it is left for a person.
+- **Leaving Loopio or Responsive?** One step brings in the whole library export: answers, other wordings, topics, owners and the date each was last reviewed. Attachments and formatting stay behind, and it says which columns it left. One step takes it all out again as Excel, CSV or JSON.
 
 ## Install
 
@@ -28,7 +28,7 @@ Then say **"set up Van Winkle"** and hand over two or three questionnaires you'v
 
 Give Claude a long RFP and ask "should we bid on this?" It lists what the RFP asks for in the buyer's own words, with the section each came from, and checks it against your library. You get a page with the days left, the musts you don't meet or can't show yet, where the points are and what to ask the buyer, and an Excel sheet your team can fill in and hand back. Claude says what it would do and why, but not your chance of winning, which nobody can know. One of you decides, and that is written down. If you bid, the list shows what your answers cover.
 
-**It doesn't find everything.** We marked the requirements by hand in five public tenders, two of them only in part, before the script had seen any. It found 279 of 325 (86%), from 76% in the worst to 93% in the best, and about a third of what it listed wasn't a requirement. It has been improved since. Claude sorts the list and reads what the script passed over, but someone on your team should still read the RFP.
+**It doesn't find everything.** A separate Claude marked the requirements in five public tenders, two of them only in part, before the script had seen any. It found 279 of 325 (86%), from 76% in the worst to 93% in the best, and about a third of what it listed wasn't a requirement. It has been improved since. Claude sorts the list and reads what the script passed over, but someone on your team should still read the RFP.
 
 ## One link instead of sheets
 
@@ -41,11 +41,13 @@ It needs a Claude plan with colleagues on it, such as Team or Enterprise: people
 - **Questionnaires:** .xlsx, .xlsm, .docx and .csv, with dropdowns, tick boxes, or a column each for Yes, No and N/A. A Google Sheet or Doc works once downloaded as Excel or Word. PDFs and portals: Claude copies the questions and you paste the answers.
 - **Whatever Claude is connected to.** With a drive, mail or chat connector, Claude can look there for past questionnaires and draft the messages to colleagues.
 - **Size:** tried with 5,000 answers and a 1,000-question form. Every step took under five seconds.
-- **More than one person:** two people can save to the same folder at once. A crash in the middle of a save leaves the library as it was.
+- **More than one person:** two people can save to the same folder at once on one computer or a shared drive. In a synced folder such as Dropbox, take turns: it warns about second copies and can merge the library. A crash in the middle of a save leaves the library as it was.
 
 ## What it doesn't do
 
-It doesn't log in to portals such as Ariba, Whistic or OneTrust: it prepares the answers to paste. It doesn't read .xls files or open locked ones. It checks numbers, dates and names against the source, but not whether an ordinary sentence is true, so a person approves before anything goes out.
+It doesn't log in to portals such as Ariba, Whistic or OneTrust: it prepares the answers to paste. It doesn't read .xls files or open locked ones. In a long RFP, pricing, signatures, resumes and attachments are yours to do, and it lists the blanks it left.
+
+It checks numbers, dates and names against the source. Only a person can catch an answer whose numbers and names are real but used wrongly: true of another product or case, promising more than the source does, or answering a different question. When a helper wrote 30 subtly wrong answers it hadn't been built for, it stopped or flagged 19. So a person approves before anything goes out.
 
 ## This is a beta
 
@@ -67,6 +69,6 @@ Check every answer before it goes out, and [open an issue](https://github.com/Ma
 
 ## Your data
 
-Everything is plain text in one folder of yours. The scripts use Python's standard library, make no network connections and read no passwords. The library holds what you told customers about your security: share the folder with care. `forget` erases a questionnaire for good.
+Everything is plain text in one folder of yours. The scripts use Python's standard library, make no network connections and read no passwords. Claude itself reads the questionnaire and the answers, as with anything else you give it. The library holds what you told customers about your security: share the folder with care. `forget` erases a questionnaire for good.
 
 MIT license. Not affiliated with any of the products named here.
