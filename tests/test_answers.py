@@ -148,7 +148,7 @@ class Checks(Case):
         p = os.path.join(self.t, "s.xlsx")
         self.run_("sheet", "meridian", "Priya Nair", "--out", p)
         f = files.read(p)
-        self.assertIn("Still missing: Who confirms it?", f.sheets[0].get(5, 3))
+        self.assertIn("Please confirm or add: Who confirms it?", f.sheets[0].get(5, 3))
         s = f.sheets[0].name
         with open(p, "wb") as o:
             o.write(f.write({(s, 5, 4): "Yes", (s, 5, 5): "Data is deleted and Priya's team confirms it in writing."}))
@@ -249,7 +249,7 @@ class Checks(Case):
     def test_page(self):
         self.fill("meridian", {"n": self.of["3.1"], "ask": "Priya </script>", "why": "?"})
         self.run_("view", "meridian")
-        with open(os.path.join(self.d, "answers.html"), encoding="utf-8") as f:
+        with open(os.path.join(A.job(self.book(), "meridian")[0], "answers.html"), encoding="utf-8") as f:
             h = f.read()
         self.assertEqual(h.count("</script>"), 1)
         self.assertIsNone(re.search(r"""(src|href)=["']?https?:""", h))

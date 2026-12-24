@@ -4,7 +4,7 @@
 A folder of text files: vanwinkle.json (who you are, who knows what), library.jsonl (every answer, change by change),
 sources/ (policies and documents, as text) and jobs/ (one folder per questionnaire, with the customer's own file).
 Python 3.8+, standard library only. It opens no network connection."""
-import argparse, collections, csv, hashlib, io, json, math, os, re, shutil, sys, unicodedata
+import argparse, collections, csv, hashlib, html, io, json, math, os, re, shutil, sys, time, unicodedata
 from datetime import date, timedelta
 
 sys.dont_write_bytecode = True  # leave nothing behind in the plugin's folder
@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import files
 from files import Bad, letter
 
-VERSION = "0.4.2"
+VERSION = "0.5.0"
 MILD = {"yes", "no", "partial", "partially", "partly", "n/a", "na", "not applicable", "y", "n"}
 VERB = r"(?:do|does|did|is|are|was|were|has|have|had|can|could|will|would|may|should|must|shall)\b"
 NOBODY = "nobody yet"
@@ -40,20 +40,74 @@ def day(s):
 
 def load(p, d=None):
     try:
-        with open(p, encoding="utf-8") as f:
+        with open(p, encoding="utf-8-sig") as f:
             return json.load(f)
     except FileNotFoundError:
         return d
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         raise Bad(f"{os.path.basename(p)} is damaged: {e}")
 
 
 def put(p, s):
     os.makedirs(os.path.dirname(p) or ".", exist_ok=True)
     b = s if isinstance(s, bytes) else s.encode("utf-8")
-    with open(p + ".tmp", "wb") as f:
-        f.write(b)
-    os.replace(p + ".tmp", p)
+    t = f"{p}.{os.getpid()}.tmp"
+    try:
+        with open(t, "wb") as f:
+            f.write(b)
+            f.flush()
+            os.fsync(f.fileno())
+        for wait in (.1, .3, 1, 0):  # on Windows a virus scanner or a sync program can hold a file for a moment
+            try:
+                os.replace(t, p)
+                break
+            except PermissionError:
+                if not wait:
+                    raise
+                time.sleep(wait)
+    finally:
+        if os.path.exists(t):
+            os.remove(t)
+
+
+class Turn:
+    """One change at a time in a folder, so that two people or two Claudes never save over each other."""
+
+    def __init__(self, root):
+        self.f = None
+        if not os.path.isdir(root):
+            return
+        try:
+            self.f = open(os.path.join(root, ".lock"), "a+b")
+        except OSError:
+            return
+        until = time.time() + 45
+        while not self._take():
+            if time.time() > until:
+                raise Bad("someone else is saving to this answers folder. Try again in a minute")
+            time.sleep(.05)
+
+    def _take(self):
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.f.seek(0)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError):
+            return False
+        except (OSError, ImportError):  # some network folders can't do this
+            return True
+        return True
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        if self.f:
+            self.f.close()  # which also lets the next one in
 
 
 def save(p, x):
@@ -95,13 +149,13 @@ def short(s, n=110):
 STOP = set("a an and any are as at be been by can could did do does for from has have how if in into is it its of on or our out please that the their them there these they this those to us was we were what when where which who will with would you your yours describe explain provide list detail confirm state indicate whether etc also all company organization organisation vendor supplier solution service services product system".split())
 OPPOSITE = set("no not never without outside except unless non only external internal before after least most minimum maximum neither nor cannot dont doesnt isnt arent".split())
 SAME = {}
-for _g in ("mfa 2fa multifactor twofactor", "sso saml oidc okta", "pentest penetration", "dr disaster bcp continuity", "subprocessor subcontractor thirdparty", "encrypt encryption cryptographic cipher",
-           "backup restore", "uptime availability sla", "breach incident", "soc2 soc", "delete deletion erase erasure destroy dispose disposal", "staff employee personnel workforce", "train training awareness",
-           "price pricing cost fee", "implement implementation onboarding rollout", "vulnerability patch patching cve remediate remediation", "log logging audit", "region residency location", "rbac role permission privilege authorization granular", "reference customer client", "insurance insured coverage",
-           "gdpr european ccpa", "privacy dpo", "ai ml llm machine generative", "mobile ios android app iphone", "api rest webhook integration endpoint", "accessibility accessible wcag vpat 508 disability",
-           "support helpdesk desk ticket", "hire background screening screened prescreen", "terminate termination offboard offboarding leaver leave", "export extract portability", "segregate segregation isolation isolate multitenant tenant separate separation",
-           "firewall perimeter ids ips intrusion", "facility premises physical badge visitor", "laptop workstation endpoint device byod", "malware antivirus edr virus ransomware", "retention retain",
-           "own owner ownership ip", "change release deploy deployment", "code sdlc sast dast", "sue lawsuit litigation legal", "revenue financial finance profitable", "size headcount fte", "escalate escalation"):
+for _g in ("mfa 2fa multifactor twofactor", "sso saml oidc okta", "pentest penetration", "dr disaster bcp continuity", "subprocessor subcontractor thirdparty supplier", "encrypt encryption cryptographic cipher scramble unreadable",
+           "backup restore", "uptime availability sla", "breach incident", "soc2 soc", "delete deletion erase erasure destroy dispose disposal wipe wiping purge shred", "staff employee personnel workforce", "train training awareness",
+           "price pricing cost fee", "implement implementation onboarding rollout", "vulnerability patch patching cve remediate remediation", "log logging audit", "region residency location country geography", "rbac role permission privilege authorization granular", "reference customer client", "insurance insured coverage",
+           "gdpr european ccpa", "privacy dpo", "ai ml llm generative", "mobile ios android app iphone", "login logon signin password credential passcode", "nda confidentiality nondisclosure secret", "law regulation regulatory legislation", "earthquake flood storm hurricane tornado quake weather environmental", "government police subpoena warrant authority", "discipline disciplinary sanction punish", "asset inventory", "clock ntp time", "capacity scaling scalability", "credit refund compensation penalty", "api rest webhook integration endpoint", "accessibility accessible wcag vpat 508 disability",
+           "support helpdesk desk ticket", "hire background screening screened prescreen", "terminate termination offboard offboarding leaver leave leaving quit resign depart departure", "export extract portability", "segregate segregation isolation isolate multitenant tenant separate separation",
+           "firewall perimeter ids ips intrusion", "facility premises physical badge visitor", "laptop workstation endpoint device byod phone smartphone tablet", "malware antivirus edr virus ransomware", "retention retain",
+           "own owner ownership ip", "change release deploy deployment", "code sdlc sast dast", "sue lawsuit litigation legal lawyer counsel attorney court", "revenue financial finance profitable", "size headcount fte", "escalate escalation"):
     for _w in _g.split():
         SAME[_w] = _g.split()[0]
 
@@ -202,7 +256,77 @@ def limit(q):
     return [int(m[1].replace(",", "")), m[2].lower()] if m else None
 
 
+def near(L, least):
+    """Pairs of word sets that share at least this much (Jaccard), without comparing every pair."""
+    n = collections.Counter(w for s in L for w in s)
+    by, out = collections.defaultdict(list), []
+    for k, s in enumerate(L):
+        rare = sorted(s, key=lambda w: (n[w], w))[:len(s) - math.ceil(least * len(s) - 1e-9) + 1]  # two sets this alike have to share one of these
+        for j in sorted({j for w in rare for j in by[w]}):
+            if len(s & L[j]) / len(s | L[j]) >= least:
+                out.append((j, k))
+        for w in rare:
+            by[w].append(k)
+    return sorted(out)
+
+
 # --- the book ---
+
+SETTINGS = {"name": str, "people": list, "review_months": int, "customers": dict, "may_name": list, "never": list, "voice": str}
+
+
+def settings(c):
+    """Says what is wrong with the settings, before they can do any harm."""
+    if not isinstance(c, dict):
+        raise Bad("vanwinkle.json is damaged: it has to hold settings between { and }")
+    for k, t in SETTINGS.items():
+        if k in c and (not isinstance(c[k], t) or isinstance(c[k], bool)):
+            raise Bad(f"{k} has to be {dict(str='text', list='a list, as JSON', int='a whole number', dict='names with a list each, as JSON')[t.__name__]}")
+    c.setdefault("name", "")
+    if not 1 <= c.get("review_months", 12) <= 120:
+        raise Bad("review_months has to be from 1 to 120")
+    if not all(isinstance(x, dict) and isinstance(x.get("name"), str) and x["name"] for x in c.get("people", [])):
+        raise Bad('people look like [{"name": "Priya Nair", "email": "priya@example.com", "knows": "security, privacy"}]')
+    for k in ("may_name", "never"):
+        if not all(isinstance(x, str) and x.strip() for x in c.get(k, [])):
+            raise Bad(f'{k} looks like ["one", "two"]')
+    if not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in c.get("customers", {}).values()):
+        raise Bad('customers look like {"Northgate Bank": ["Northgate", "NGB"]}')
+
+
+def lines(p):
+    """(good changes, [(line number, damaged line)], (offset, bytes) of a last line that was cut off)"""
+    try:
+        with open(p, "rb") as f:
+            data = f.read()
+    except FileNotFoundError:
+        return [], [], None
+    good, bad, cut, at = [], [], None, 0
+    L = data.split(b"\n")
+    for i, l in enumerate(L, 1):
+        t = l[3:] if i == 1 and l[:3] == b"\xef\xbb\xbf" else l
+        if t.strip(b" \t\r\0"):
+            try:
+                e = json.loads(t.decode("utf-8"))
+                if not isinstance(e, dict) or not re.fullmatch(r"A\d+", str(e.get("id"))) or not isinstance(e.get("set"), dict):
+                    raise ValueError
+                e.setdefault("at", "")
+                good.append(e)
+            except (ValueError, RecursionError):
+                if i == len(L):
+                    cut = at, l
+                else:
+                    bad.append((i, l))
+        at += len(l) + 1
+    have = set()
+    for e in list(good):  # an answer can't start with a change to it
+        if e["id"] not in have and not all(isinstance(e["set"].get(k), str) for k in ("q", "a", "source", "on")):
+            good.remove(e)
+            bad.append((0, json.dumps(e, ensure_ascii=False).encode()))
+        else:
+            have.add(e["id"])
+    return good, bad, cut
+
 
 class Book:
     def __init__(self, root):
@@ -210,18 +334,19 @@ class Book:
         self.cfg = load(self.p("vanwinkle.json"))
         if self.cfg is None:
             raise Bad("no answers folder here. Start one with: init")
+        settings(self.cfg)
         self.months = self.cfg.get("review_months", 12)
-        self.items, self.log = {}, []
-        if os.path.exists(self.p("library.jsonl")):
-            with open(self.p("library.jsonl"), encoding="utf-8") as f:
-                for i, l in enumerate(f, 1):
-                    if not l.strip():
-                        continue
-                    try:
-                        e = json.loads(l)
-                    except ValueError:
-                        raise Bad(f"library.jsonl line {i} is damaged. Nothing was changed")
-                    self._apply(e)
+        self.items, self.log, self.new = {}, [], []
+        good, bad, self.cut = lines(self.p("library.jsonl"))
+        if bad:
+            raise Bad(f"library.jsonl is damaged at line {', '.join(str(n) for n, _ in bad[:5])}{' and more' if len(bad) > 5 else ''}, so nothing was opened or changed. See what is there with: repair")
+        if self.cut:
+            print("NOTE: the last thing saved to the library was cut off halfway, and is left out. Do that one again", file=sys.stderr)
+        for e in good:
+            self._apply(e)
+        for f in sorted(os.listdir(root)):
+            if re.fullmatch(r"library.+\.jsonl", f):
+                print(f"NOTE: {f} is a second copy of the library, which a sync program makes when two people save at once. Bring its answers in with: import \"{self.p(f)}\" --from \"the other copy\", then delete it", file=sys.stderr)
         self.docs = load(self.p("sources", "index.json"), {})
         self._index = None
         self.asked = {}
@@ -250,11 +375,30 @@ class Book:
         if not kv:
             return
         e = {"id": i, "at": str(today()), "set": kv}
-        with open(self.p("library.jsonl"), "a", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(e, ensure_ascii=False) + "\n")
+        self.new.append(e)
         self._apply(e)
         self._ask(self.items[i])
         self._index = None
+
+    def commit(self):
+        """Everything one command changed, added to the library in one go."""
+        if not self.new:
+            return
+        out = "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in self.new).encode("utf-8", "replace")
+        with open(self.p("library.jsonl"), "a+b") as f:
+            if self.cut:
+                f.truncate(self.cut[0])
+                put(self.p("library.damaged.txt"), self.cut[1])
+            f.seek(0, 2)
+            if f.tell():
+                f.seek(-1, 2)
+                if f.read(1) != b"\n":
+                    out = b"\n" + out
+            f.seek(0, 2)
+            f.write(out)
+            f.flush()
+            os.fsync(f.fileno())
+        self.new, self.cut = [], None
 
     def live(self):
         return [x for x in self.items.values() if not x.get("gone")]
@@ -279,9 +423,10 @@ class Book:
         if not customer:
             return text
         for a in sorted(self.names().get(customer, [customer]), key=len, reverse=True):
+            how = re.I if len(a) > 5 else 0
             if a[-1:] in "sS":
-                text = re.sub(r"(?<!\w)" + re.escape(a) + r"['’](?!\w)", "{customer}'s", text)
-            text = re.sub(r"(?<!\w)" + re.escape(a) + r"(?!\w)", "{customer}", text)
+                text = re.sub(r"(?<!\w)" + re.escape(a) + r"['’](?!\w)", "{customer}'s", text, flags=how)
+            text = re.sub(r"(?<!\w)" + re.escape(a) + r"(?!\w)", "{customer}", text, flags=how)
         return text
 
     def mask_all(self, text, but=None):
@@ -326,7 +471,8 @@ class Book:
             rows = []
             for x in self.live():
                 q = words(x["q"])
-                rows.append((x["id"], collections.Counter(q * 3 + words(x["a"])), set(q)))
+                also = words(" ".join(x.get("also", []) + [x.get("topic", ""), x.get("tags", "")]))
+                rows.append((x["id"], collections.Counter(q * 3 + also + words(x["a"])), set(q)))
             for d in self.docs:
                 for n, s in enumerate(self.passages(d), 1):
                     if len(s.split()) > 3:
@@ -357,28 +503,32 @@ class Book:
             weak = sum(rare(w) for w in hit) < .3 * whole
             j = len(want & qs) / len(want | qs) if qs else 0
             exact = i in me
-            out.append((exact, s * (1 + j) * (.3 if weak else 1), i, weak and not exact))
+            out.append((exact, s * (1 + j) * (.3 if weak else 1), i, "loose" if weak and not exact else "" if exact or sum(rare(w) for w in hit) >= .5 * whole else "part"))
         out.sort(key=lambda r: (-r[0], -r[1], r[2]))
-        out = [r for r in out if not r[3]][:top] or out[:2]
-        return [(i, "loose" if w else e) for e, s, i, w in out if e or s > .25 * out[0][1]]
+        out = [r for r in out if r[3] != "loose"][:top] or out[:2]
+        return [(i, w or e) for e, s, i, w in out if e or s > .25 * out[0][1]]  # True: the same question. "part" and "loose": few of the words
+
+    def rank(self, q):
+        """Answers that share the rarer words of q, best first."""
+        rows, df, avg, where = self.index()
+        want = set(words(q))
+        rare = lambda w: math.log(1 + (len(rows) - df[w] + .5) / (df[w] + .5))
+        n = collections.Counter()
+        for w in want:
+            for k in where.get(w, ()):
+                n[rows[k][0]] += rare(w)
+        top = max((v for i, v in n.items() if i in self.items), default=0)
+        return [self.items[i] for i, v in n.most_common() if i in self.items and v >= .45 * top]
 
     def clashes(self):
         """Pairs of live answers to nearly the same question that don't agree."""
         L = [(x, set(words(x["q"])), set(re.findall(r"\w+", plainly(x["q"])))) for x in self.live()]
-        by = collections.defaultdict(list)
-        for k, (x, w, _) in enumerate(L):
-            for t in w:
-                by[t].append(k)
         out = []
-        for k, (x, w, r) in enumerate(L):
-            seen = collections.Counter(j for t in w for j in by[t] if j > k)
-            for j, n in seen.items():
-                y, v, s = L[j]
-                if n / len(w | v) < .75 or (r ^ s) & OPPOSITE:
-                    continue
-                why = disagree(x, y)
-                if why:
-                    out.append((x, y, why))
+        for i, j in near([w for _, w, _ in L], .75):
+            (x, _, r), (y, _, s) = L[i], L[j]
+            why = "" if (r ^ s) & OPPOSITE else disagree(x, y)
+            if why:
+                out.append((x, y, why))
         return out
 
 
@@ -409,7 +559,7 @@ C = re.compile(r"(yes\s*/\s*no|y\s*/\s*n\b|\bcompl(y|ies|iant|iance)\b|\bmeets?\
 I = re.compile(r"^\W*((question|ques|q|req(uirement)?|control|item|section|criteri(a|on)|s)?[\s./]*(#|no|num|number|id|ref|reference|n)|item)\W*$", re.I)
 MORE = re.compile(r"\b(comment|explanation|detail|additional information|narrative|justification|remark|note|description)s?\b", re.I)
 THEIRS = re.compile(r"\b(internal|scor\w+|weight\w*|points?|reviewer|analyst|guidance|instructions?|category|priority|control|specification|title|domain|csc|for .{1,20} use)\b", re.I)
-OTHER = re.compile(r"\b(evidence|attachment|link|url|weight|score|points|internal|for .{1,20} use|reviewer|guidance|instructions?)\b", re.I)
+OTHER = re.compile(r"\b(evidence|attachment|link|url|mapping|framework|weight|score|points|internal|for .{1,20} use|reviewer|guidance|instructions?)\b", re.I)
 
 
 def layout(s, forced=None):
@@ -439,6 +589,7 @@ def layout(s, forced=None):
         if not ch and len(tx) > 1 and MORE.search(cs[tx[1]]) and not MORE.search(cs[tx[0]]):
             ch, tx = tx[:1], tx[1:]
         ids = ids or [c for c in range(1, q) if len(body[c]) >= len(body[q]) / 2 and sum(bool(re.fullmatch(r"\S*\d\S*", v)) for v in body[c]) > len(body[c]) / 2]
+        ids.sort(key=lambda c: -len(set(body[c])))  # the number of the question, not of the control it belongs to
         if ch or tx:
             score = 2 * bool(tx) + bool(ch) + bool(ids)
             if not best or score > best[0]:
@@ -488,6 +639,7 @@ def rows(s, m):
     if m.get("sure") and not Q.search(s.get(m["rows"][0] - 1, m["q"])):
         head = next((s.get(m["rows"][0] - 1, c) for c in range(1, m["q"] + 1) if s.get(m["rows"][0] - 1, c)), head)
     heads = getattr(s, "headings", None)
+    fields = run = 0  # "Company name", "Address", "Website" one after the other are things to fill in, not headings
     for r in range(m["rows"][0], min(m["rows"][1], s.size()[0]) + 1):
         t = s.get(r, m["q"])
         num = s.get(r, m["id"]) if m.get("id") else ""
@@ -514,9 +666,22 @@ def rows(s, m):
             continue
         filled = any(s.get(r, c) for c in (m["text"], m["choice"]) if c)
         if not filled and not files.asks(t) and len(t.split()) <= 7 and (len(full) == 1 or m.get("id") and not re.search(r"\d", num)) and not (m.get("choice") and s.options(r, m["choice"]) and num):
-            head = t
-            continue
+            if r > fields and m.get("sure") and not m.get("id"):
+                run = r
+                while run <= s.size()[0] and s.get(run, m["q"]) and not files.asks(s.get(run, m["q"])) and len(s.get(run, m["q"]).split()) <= 7 and sum(bool(s.get(run, c)) for c in range(1, s.size()[1] + 1)) == 1 and (not hasattr(s, "own") or (run, m.get("text") or m["choice"]) in s.own):
+                    run += 1
+                if run - r >= (2 if hasattr(s, "own") else 3):
+                    fields = run - 1
+            if r > fields:
+                head = t
+                continue
         yield r, num, head, t
+
+
+def headings(s, m, L):
+    """Rows of the question column that were taken as headings, so that a missed question gets noticed."""
+    got = {x[0] for x in L}
+    return [] if s.name == "Text" or m.get("below") else [t for r in range(m["rows"][0], min(m["rows"][1], s.size()[0]) + 1) for t in [s.get(r, m["q"])] if t and r not in got]
 
 
 def places(s, m, r):
@@ -589,7 +754,8 @@ def report(plan):
         if m:
             also = extras(s, m)
             spare = [f'{letter(c)} "{short(s.get(m["rows"][0] - 1, c), 30)}"' for c in range(1, s.size()[1] + 1) if m["rows"][0] > 1 and s.get(m["rows"][0] - 1, c) and c not in (m["q"], m["text"], m["choice"], m["id"]) and letter(c) not in also]
-            print(f"  {s.name}: {many(len(qs), 'question')} ({says(m)})" + ("".join(f'. Also ours to fill: {k} "{short(h, 40)}"' for k, h in also.items())) + (f". Not touched: {', '.join(spare)}" if spare and s.name != "Text" else ""))
+            hs = headings(s, m, qs)
+            print(f"  {s.name}: {many(len(qs), 'question')} ({says(m)})" + ("".join(f'. Also ours to fill: {k} "{short(h, 40)}"' for k, h in also.items())) + (f". Not touched: {', '.join(spare)}" if spare and s.name != "Text" else "") + (f". Read as headings, not questions: {'; '.join(short(h, 40) for h in hs[:5])}{f' and {len(hs) - 5} more' if len(hs) > 5 else ''}" if hs else ""))
         elif s.cells:
             print(f"  {s.name}: no questions taken" + (" (hidden sheet)" if s.hidden else " (by its name, for the customer's own use)" if for_them(s) else ""))
 
@@ -612,14 +778,10 @@ def config(o):
             v = json.loads(v)
         except (ValueError, TypeError):
             pass
-        want = {"name": str, "people": list, "review_months": int, "customers": dict, "may_name": list, "never": list, "voice": str}
-        if o.key not in want:
-            raise Bad(f"no setting called {o.key}. There is: {', '.join(want)}")
-        if not isinstance(v, want[o.key]):
-            raise Bad(f"{o.key} has to be a {want[o.key].__name__}, as JSON")
-        if o.key == "people" and not all(isinstance(x, dict) and x.get("name") for x in v):
-            raise Bad('people look like [{"name": "Priya Nair", "email": "priya@example.com", "knows": "security, privacy"}]')
-        b.cfg[o.key] = v
+        if o.key not in SETTINGS:
+            raise Bad(f"no setting called {o.key}. There is: {', '.join(SETTINGS)}")
+        b.cfg[o.key] = str(v) if SETTINGS[o.key] is str and isinstance(v, (int, float)) and not isinstance(v, bool) else v
+        settings(b.cfg)
         save(b.p("vanwinkle.json"), b.cfg)
     print(json.dumps(b.cfg, ensure_ascii=False, indent=1))
 
@@ -636,6 +798,8 @@ def add_item(b, q, a, pick, source, on, **more):
         old = dict(twin)
         if on < twin["on"]:
             return "older", twin["id"], old
+        if twin.get("doubt"):
+            more["doubt"] = ""
         b.write(twin["id"], a=a, pick=pick or "", source=source, on=on, by=more.pop("by", ""), until=more.pop("until", ""), **more)
         return "changed", twin["id"], old
     i = b.new_id()
@@ -644,6 +808,12 @@ def add_item(b, q, a, pick, source, on, **more):
 
 
 POINTS = re.compile(r"\W*(?:(?:same as|see|refer to|as per|as in|please see|same as in)\s+(?:question |answer |item |#)?([A-Z&]{0,6}[-.]?\d[\w.\-]*?)|(?:same )?as above|see above|ditto)\W*", re.I)
+
+
+def real(name):
+    if not re.search(r"\w", name):
+        raise Bad("say which customer it is")
+    return name
 
 
 def learn(o):
@@ -691,21 +861,231 @@ def learn(o):
             print(f"\nQ {short(q, 200)}\nA {('[' + p + '] ') if p else ''}{short(a, 260)}")
         print(f"\n{many(len(got), 'answer')} would be learned, {blank} blank. Nothing saved yet")
         return
-    b.customer(o.customer, o.alias or [])
+    b.customer(real(o.customer), o.alias or [])
     src = f"Sent to {o.customer}"
     n = collections.Counter()
     changed = []
     for q, a, p, h in got:
-        what, i, old = add_item(b, b.mask(q, o.customer), b.mask(a, o.customer), p, src, on, topic=h)
+        what, i, old = add_item(b, b.mask(q, o.customer), b.mask(a, o.customer), p, src, on, topic=b.mask(h, o.customer))
         n[what] += 1
         if what in ("changed", "older"):
             changed.append((what, i, old, a))
+    b.commit()
     print(f"Learned {n['new']} new, {n['same']} already known, {n['changed']} changed, {n['older']} older than what is here and left out. {blank} had no answer")
     for what, i, old, a in changed[:12]:
         w, z = (old["a"], a) if what == "changed" else (a, old["a"])
         print(f"{i} {short(old['q'], 90)}\n   was: {short(w)}\n   now: {short(z)}")
     if len(changed) > 12:
         print(f"and {len(changed) - 12} more")
+
+
+# --- moving in from another tool, and out again ---
+
+# What the columns are called in library exports: Loopio (backup and report), Responsive, and most others.
+COLS = [("id", r"(library )?(entry|record|content|answer|qa|q&a)[ _-]*id|id"),
+        ("also", r"(alternat\w*|additional|other|similar) (questions?|wordings?|phras\w+)( ?\d+)?|question variations?|also asked( as)?"),
+        ("q", r"(primary |main |standard )?questions?( ?/ ?(entry name|title))?( text)?|(entry|content) (name|title)|prompt"),
+        ("a", r"(primary |main |standard |approved )?(answers?|responses?)( text| content| body)?|answer ?/ ?response"),
+        ("pick", r"compliance( (option|response|status|answer))?|pick|short answer|yes ?/ ?no"),
+        ("top", r"stack|collections?|library"), ("topic", r"category|section|topic|folder"), ("sub", r"sub[ -]?category"), ("tags", r"tags?( ?/ ?keywords)?|keywords?"),
+        ("on", r"(latest|last)[ -]review(ed)?( date| on| at)?|review(ed)? date|date reviewed|last verified"),
+        ("edited", r"last[ -](edited|updated|modified)( date| on| at)?|(updated|modified)( date| on| at)?|date (updated|modified)"),
+        ("made", r"(created|added)( date| on| at)?|date (created|added)|creation date"),
+        ("until", r"next review( date| cycle)?|(expir\w*|valid until|good until|review due)( date| on)?"),
+        ("by", r"(latest|last) review(er|ed by)|reviewed by|checked by|approved by"),
+        ("owner", r"(entry |content |answer )?(owner|sme|subject matter expert|moderator)s?( name)?"),
+        ("note", r"(entry )?alerts?( text)?|(internal )?(notes?|comments?)"), ("state", r"(entry |content |approval )?status|archived|active")]
+OUT = ["ID", "Question", "Answer", "Compliance", "Alternate Questions", "Category", "Tags", "Entry Owner", "Reviewed By", "Last Reviewed Date", "Expiration Date", "Alert", "Source"]
+
+
+def untagged(s):
+    """Answers in other tools are often kept as web page text."""
+    if not re.search(r"</?(p|div|br|span|ul|ol|li|strong|em|b|i|u|a|table|tr|td|th|h\d)\b[^<>]*>", s, re.I):
+        return html.unescape(s).strip() if re.search(r"&(amp|nbsp|lt|gt|quot|#\d+);", s) else s.strip()
+    s = re.sub(r"\s+", " ", re.sub(r"<(style|script)\b.*?</\1>|<!--.*?-->", "", s, flags=re.I | re.S))
+    s = re.sub(r"<a\b[^<>]*href=[\"'](https?://[^\"']+)[\"'][^<>]*>(.*?)</a>", lambda m: m[2] if m[1] in m[2] else f"{m[2]} ({m[1]})", s, flags=re.I)
+    s = re.sub(r"<li\b[^<>]*>", "\n- ", s, flags=re.I)
+    s = re.sub(r"</t[dh]>\s*(?=<t[dh])", " | ", s, flags=re.I)
+    s = re.sub(r"<br\b[^<>]*>|</(p|div|ul|ol|tr|table|h\d)>|<(ul|ol|table|p|h\d)\b[^<>]*>", "\n", s, flags=re.I)
+    s = html.unescape(re.sub(r"</?[a-z][^<>]*>", "", s, flags=re.I)).replace("\xa0", " ")
+    return "\n".join(x for x in (" ".join(l.split()) for l in s.split("\n")) if x and x != "-")
+
+
+def dates(L):
+    """A reader for one column of dates. 03/04/2026 is only clear from its neighbours."""
+    two = [tuple(map(int, m.groups())) for x in L for m in [re.match(r"(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}\b", x)] if m]
+    first = any(a > 12 for a, b in two)
+
+    def one(x):
+        x = x.strip()
+        m = re.match(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", x)
+        n = re.match(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d\d)\b", x)
+        w = re.search(r"\b(?:(\d{1,2})(?:st|nd|rd|th)?[ -])?([A-Za-z]{3})[a-z]*\.?[ -](?:(\d{1,2})(?:st|nd|rd|th)?,? )?(\d{4})\b", x)
+        try:
+            if m:
+                return str(date(*map(int, m.groups())))
+            if n:
+                d, k, y = map(int, n.groups())
+                return str(date(y + 2000 * (y < 100), *((k, d) if first else (d, k))))
+            if w:
+                k = "jan feb mar apr may jun jul aug sep oct nov dec".split().index(w[2].lower()) + 1
+                return str(date(int(w[4]), k, int(w[1] or w[3] or 1)))
+        except ValueError:
+            pass
+        return ""
+    return one, bool(two) and not first and all(b <= 12 for a, b in two)
+
+
+def table(path):
+    """Rows of a library export, as dicts, and the columns that were understood."""
+    if path.lower().endswith(".json"):
+        L = load(path)
+        L = next((L[k] for k in ("items", "entries", "libraryEntries", "data", "results") if isinstance(L.get(k), list)), None) if isinstance(L, dict) else L
+        if not isinstance(L, list):
+            raise Bad("this JSON isn't a list of library entries")
+        text = lambda x: str(x.get("text") or x.get("name") or "") if isinstance(x, dict) else "" if x is None else str(x)
+        out = []
+        for e in L:
+            if not isinstance(e, dict):
+                continue
+            Q = e.get("questions") if isinstance(e.get("questions"), list) else [e.get("question")] + list(e.get("alternateQuestions") or [])
+            at = e.get("location") if isinstance(e.get("location"), dict) else e
+            c = next((q["complianceOption"] for q in Q if isinstance(q, dict) and q.get("complianceOption")), "")
+            out.append({"id": text(e.get("id")), "q": text(Q[0]) if Q else "", "also": "\n".join(text(q) for q in Q[1:]), "a": text(e.get("answer")), "pick": text(c or e.get("compliance")), "top": text(at.get("stack")), "topic": text(at.get("category")), "sub": text(at.get("subCategory")),
+                        "tags": ", ".join(map(text, e.get("tags"))) if isinstance(e.get("tags"), list) else "", "on": text(e.get("lastReviewedDate")), "edited": text(e.get("lastUpdatedDate")), "made": text(e.get("createdDate")), "until": text(e.get("expirationDate")), "by": text(e.get("lastReviewedBy")), "owner": text(e.get("libraryEntryOwner") or e.get("owner")), "note": text(e.get("alertText")), "state": text(e.get("status"))})
+        return out, sorted({k for x in out for k, v in x.items() if v})
+    if path.lower().endswith(".jsonl"):  # another Van Winkle library
+        good, bad, _ = lines(path)
+        got = {}
+        for e in good:
+            got.setdefault(e["id"], {}).update(e["set"])
+        return [{"q": x["q"], "a": x["a"], "pick": x.get("pick", ""), "on": x["on"], "until": x.get("until", ""), "by": x.get("by", ""), "topic": x.get("topic", ""), "also": "\n".join(x.get("also", [])), "tags": x.get("tags", ""), "owner": x.get("owner", ""), "note": x.get("note", ""), "source": x["source"]} for x in got.values() if not x.get("gone")], ["a Van Winkle library"] + ([f"{len(bad)} damaged lines left out"] if bad else [])
+    if path.lower().endswith(".zip"):
+        raise Bad("this is a zip. Open it first (a Loopio backup asks for its password) and give the Excel file inside")
+    f = files.read(path)
+    if f is None or f.kind == "word":
+        raise Bad("a library export has to be .xlsx, .csv or .json. Most tools offer Excel")
+    out, seen = [], []
+    for s in f.sheets:
+        R, W = s.size()
+        for r in range(1, min(R, 30) + 1):
+            at = collections.defaultdict(list)
+            for c in range(1, W + 1):
+                h = " ".join(s.get(r, c).replace("_", " ").split()).strip(" *:").lower()
+                k = next((k for k, p in COLS if h and re.fullmatch(p, h)), None)
+                if k and (k in ("also", "tags") or k not in at):
+                    at[k].append(c)
+            if "q" in at and len(at) > 1:
+                seen += [(s, r, dict(at))]
+                break
+    for s, r0, at in seen:
+        for r in range(r0 + 1, s.size()[0] + 1):
+            x = {k: "\n".join(v for c in L for v in [s.get(r, c)] if v) for k, L in at.items()}
+            if x.get("q") or x.get("a"):
+                out.append(x)
+    return out, [f'{s.name}: ' + ", ".join(f'{s.get(r, c)}' for L in at.values() for c in L) for s, r, at in seen]
+
+
+def import_(o):
+    """Takes in a whole library from another tool, with its topics, other wordings and review dates."""
+    b = Book(o.dir)
+    L, cols = table(o.file)
+    if not L:
+        raise Bad("no table with a Question column in here. If it is one filled-in questionnaire, use: learn")
+    print("Columns used: " + "; ".join(cols))
+    more = {}
+    if o.dates:
+        for x in table(o.dates)[0]:
+            for k in (x.get("id"), same(untagged(x.get("q", "")))):
+                if k:
+                    more.setdefault(k, x)
+        hits = 0
+        for x in L:
+            y = more.get(x.get("id")) if x.get("id") else None
+            y = y if y and same(untagged(y.get("q", ""))) == same(untagged(x.get("q", ""))) else more.get(same(untagged(x.get("q", ""))))
+            if y:
+                hits += 1
+                x.update({k: v for k, v in y.items() if v and not x.get(k)})
+        print(f"Dates and owners found for {hits} of {len(L)}")
+    if not any(x.get("a") for x in L):
+        raise Bad("there are no answers in this file, only questions. In Loopio the library report has the dates and the backup has the answers: import the backup, with --dates for the report")
+    read = {k: dates([x[k] for x in L if x.get(k)]) for k in ("on", "edited", "made", "until")}
+    if any(v[1] for v in read.values()):
+        print("NOTE: the dates could be read two ways and were taken as month/day/year. If that is wrong, change them in the file to 2026-01-31 style first")
+    given = day(o.on)
+    n, odd, got = collections.Counter(), [], []
+    for x in L:
+        q, a = untagged(x.get("q", "")), untagged(x.get("a", ""))
+        pick = untagged(x.get("pick", ""))
+        if re.search(r"archiv|reject|delet|inactive|draft|obsolete", x.get("state", ""), re.I) or x.get("state", "").lower() in ("false", "no") :
+            n["left out, archived or draft"] += 1
+            continue
+        if not same(q) or not (a or pick):
+            n["without a question or an answer"] += 1
+            continue
+        a = re.sub(r"\[(?:the )?(?:customer|client|prospect|company|issuer)(?:'s)?(?: name)?\]|\{\{? ?(?:customer|client|prospect|issuer)[ _.]?(?:name)? ?\}?\}|<(?:customer|client|prospect)(?: name)?>", "{customer}", a, flags=re.I)
+        on = next((d for k in ("on", "edited", "made") for d in [read[k][0](x.get(k, ""))] if d), "") or given
+        if not on:
+            n["undated"] += 1
+            continue
+        until = read["until"][0](x.get("until", ""))
+        also = [y for y in (untagged(z).strip() for z in re.split(r"\n|\s*\|\s*|;\s+", x.get("also", ""))) if same(y) and same(y) != same(q)]
+        topic = " / ".join(dict.fromkeys(v.strip() for k in ("top", "topic", "sub") for v in [x.get(k, "")] if v.strip()))
+        for w in b.names():
+            q, a = b.mask(q, w), b.mask(a, w)
+        got.append((q, a or pick, pick, min(on, str(today())), dict(src=x.get("source", ""), topic=topic, also=also, by=x.get("by", ""), until=until, tags=x.get("tags", "").replace("\n", ", "), owner=x.get("owner", ""), note=untagged(x.get("note", "")))))
+        if re.search(r"\[[^\]]{2,40}\]|\{(?!customer\})[^}]*\}|\bTBD\b|\bXX+\b", a):
+            odd.append(q)
+    if n["undated"]:
+        raise Bad(f"{many(n['undated'], 'answer')} have no date in this file. Say when they were last known to be true with --on, such as --on 2026-01. Nothing was saved")
+    if o.look:
+        for q, a, p, on, m in got[:o.n]:
+            print(f"\nQ {short(q, 200)}\nA {('[' + p + '] ') if p else ''}{short(a, 260)}\n  {on}" + (f", {m['topic']}" if m["topic"] else "") + (f", {many(len(m['also']), 'other wording')}" if m["also"] else ""))
+        print(f"\n{many(len(got), 'answer')} would come in" + "".join(f", {v} {k}" for k, v in n.items() if v) + ". Nothing saved yet")
+        return
+    c, clash = collections.Counter(), []
+    for q, a, p, on, m in sorted(got, key=lambda g: g[3]):  # the newest last, so that it wins
+        what, i, old = add_item(b, q, a, p, m["src"] or f"From {o.source}", on, **{k: v for k, v in m.items() if k not in ("also", "src")})
+        c[what] += 1
+        if what in ("changed", "older"):
+            clash.append((i, old, a, on == old["on"]))
+            if on == old["on"]:
+                b.write(i, doubt=old["a"])
+        if m["also"]:
+            have = {same(y) for y in [b.items[i]["q"]] + b.items[i].get("also", [])}
+            b.write(i, also=b.items[i].get("also", []) + [y for y in dict.fromkeys(m["also"]) if same(y) not in have])
+    b.commit()
+    print(f"Imported {c['new']} new, {c['same']} already known, {c['changed']} replaced by a later answer to the same question, {c['older']} older than what is here and left out" + "".join(f", {v} {k}" for k, v in n.items() if v))
+    old = sum(b.stale(x) for x in b.live())
+    if old:
+        print(f"{old} in the library are out of date by now. See them with: upkeep")
+    if odd:
+        print(f"{many(len(odd), 'answer')} still have a blank such as [name] in them, and can't be used until someone fixes them: " + "; ".join(short(q, 50) for q in odd[:4]))
+    for i, y, a, tie in clash[:12]:
+        print(f"TWO ANSWERS{' FROM THE SAME DAY, ask which is right,' if tie else ', the newer one kept,'} {i} {short(y['q'], 80)}\n   {y['on']}: {short(y['a'])}\n   the other: {short(a)}")
+    if len(clash) > 12:
+        print(f"and {len(clash) - 12} more")
+
+
+def export_library(o):
+    """The whole library as one Excel, CSV or JSON file, for any other tool."""
+    b = Book(o.dir)
+    L = b.live()
+    if not L:
+        raise Bad("the library is empty")
+    rows_ = [[x["id"], x["q"], x["a"], x.get("pick", ""), "\n".join(x.get("also", [])), x.get("topic", ""), x.get("tags", ""), x.get("owner", ""), x.get("by", ""), x["on"], b.due(x), x.get("note", ""), x["source"]] for x in L]
+    ext = o.out.lower().rpartition(".")[2]
+    if ext == "json":
+        put(o.out, json.dumps([{"id": x["id"], "question": x["q"], "alternateQuestions": x.get("also", []), "answer": x["a"], "compliance": x.get("pick", ""), "category": x.get("topic", ""), "tags": [t.strip() for t in x.get("tags", "").split(",") if t.strip()], "owner": x.get("owner", ""), "lastReviewedBy": x.get("by", ""), "lastReviewedDate": x["on"], "expirationDate": b.due(x), "alertText": x.get("note", ""), "source": x["source"], "outOfDate": b.stale(x)} for x in L], ensure_ascii=False, indent=1) + "\n")
+    elif ext == "csv":
+        f = io.StringIO(newline="")
+        csv.writer(f).writerows([OUT] + [[("'" + v) if re.match(r"[=+@]|-\D", v) else v for v in r] for r in rows_])
+        put(o.out, f.getvalue().encode("utf-8-sig"))
+    elif ext == "xlsx":
+        put(o.out, files.workbook("Library", f"{b.cfg['name']}: answer library", f"{many(len(L), 'answer')}, {today()}", OUT, rows_, [7, 44, 70, 12, 36, 22, 18, 18, 18, 13, 13, 24, 26], (), {}))
+    else:
+        raise Bad("--out has to end in .xlsx, .csv or .json")
+    print(f"Wrote {o.out}: {many(len(L), 'answer')}. It holds customer names as {{customer}} and where each answer came from")
 
 
 def doc(o):
@@ -739,10 +1119,15 @@ def add(o):
     b = Book(o.dir)
     if not o.by:
         raise Bad("say who gave this answer: --by \"Priya Nair\"")
-    what, i, old = add_item(b, o.q, o.a, o.pick, o.source or f"{o.by} said", day(o.on), by=o.by, until=day(o.until))
+    if not same(o.q) or not o.a.strip():
+        raise Bad("an answer needs a question and some words")
+    if day(o.on) > str(today()):
+        raise Bad("--on is in the future. Give the day it became true, and --until for the day it ends")
+    what, i, old = add_item(b, o.q.strip(), files.clean(o.a).strip(), o.pick, o.source or f"{o.by} said", day(o.on), by=o.by, until=day(o.until))
     if what == "older":
         raise Bad(f"{i} is newer than that. It says: {short(old['a'])}")
-    print(f"{i} {what}" + (f". It was: {short(old['a'])}" if old else ""))
+    b.commit()
+    print(f"{i} {what}" + (f". It was: {short(old['a'])}" if old else "") + (f". Already out of date: it was good until {b.due(b.items[i])}" if b.stale(b.items[i]) else ""))
 
 
 def edit(o):
@@ -753,14 +1138,17 @@ def edit(o):
         if not o.why:
             raise Bad("say why: --why \"we stopped using this data center\"")
         b.write(o.id, gone=o.why)
+        b.commit()
         print(f"{o.id} retired. It won't be used again, and stays in the history")
     elif o.what == "restore":
         b.write(o.id, gone="")
+        b.commit()
         print(f"{o.id} is back")
     elif o.what == "fresh":
         if not o.by:
             raise Bad("say who checked it: --by \"Priya Nair\"")
-        b.write(o.id, on=str(today()), by=o.by, until=day(o.until) or "")
+        b.write(o.id, on=str(today()), by=o.by, until=day(o.until) or "", **({"doubt": ""} if b.items[o.id].get("doubt") else {}))
+        b.commit()
         print(f"{o.id} checked by {o.by}, good until {b.due(b.items[o.id])}")
     else:
         for e in b.log:
@@ -778,19 +1166,28 @@ def show_source(b, i, exact=False, q=None, room=700):
             print(f"     Q {short(x['q'], 220)}")
             if q:
                 r, y = (set(re.findall(r"\w+", re.sub(r"\bat least (?=annual|once|every|one|a )|\bmost (?=recent|current)", "", plainly(t)))) for t in (q, x["q"]))
-                w = r ^ y
+                w = (r ^ y) - {"only"}
                 if w & OPPOSITE:
                     print(f"     CAREFUL, not the same question: {', '.join(sorted(w & OPPOSITE))}")
         print(f"     A {('[' + x['pick'] + '] ') if x.get('pick') else ''}{short(x['a'], room)}")
+        if x.get("doubt"):
+            print(f"     DOUBT the import held another answer from the same day: {short(x['doubt'], 260)}")
+        if x.get("note"):
+            print(f"     NOTE {short(x['note'], 260)}")
     else:
         print(f"     {short(t, room)}")
 
 
 def find(o):
     b = Book(o.dir)
-    hits = b.find(o.q, o.n)
+    if all(re.fullmatch(r"[AD]\d+(:\d+)?,?", x) for x in o.q):
+        for i in o.q:
+            show_source(b, i.strip(","), room=3000)
+        return
+    q = " ".join(o.q)
+    hits = b.find(q, o.n)
     for i, e in hits:
-        show_source(b, i, e, o.q, 3000)
+        show_source(b, i, e, q, 3000)
     if not hits:
         print("Nothing in the library or the documents mentions this")
 
@@ -798,8 +1195,34 @@ def find(o):
 def list_(o):
     """Every question the library can answer, one line each, to match by meaning when the words differ."""
     b = Book(o.dir)
-    for x in b.live():
-        print(f"{x['id']} {short(x['q'], 110)}" + (" (OUT OF DATE)" if b.stale(x) else ""))
+    L, about = b.live(), set(words(" ".join(getattr(o, "about", None) or [])))
+    topic = (getattr(o, "topic", None) or "").lower()
+    if about:
+        L = b.rank(" ".join(o.about))
+    if topic:
+        L = [x for x in L if topic in x.get("topic", "").lower()]
+    if len(L) > 400 and not about and not topic and not o.all:
+        n = collections.Counter(x.get("topic") or "no topic" for x in L)
+        print(f"{len(L)} answers. That is a lot to read at once, so here are the topics. Then: list --topic \"{short(n.most_common(1)[0][0], 40)}\", or list with a few words the answer might use, or list --all")
+        for t, k in n.most_common(80):
+            print(f"  {k:4} {short(t, 90)}")
+        L = []
+    after = getattr(o, "after", None)
+    if after and about:
+        L = L[[x["id"] for x in L].index(after) + 1:] if after in [x["id"] for x in L] else L
+    elif after:
+        L = [x for x in L if int(x["id"][1:]) > int(re.sub(r"\D", "", after) or 0)]
+    size = 0
+    for k, x in enumerate(L):
+        l = f"{x['id']} {short(x['q'], 110)}" + (f" [{short(x['pick'], 14)}]" if x.get("pick") else "") + (" (OUT OF DATE)" if b.stale(x) else "")
+        size += len(l) + 1
+        if size > PAGE - 2500 and not o.full:
+            print(f"MORE: {len(L) - k} not shown yet. Go on with: list --after {L[k - 1]['id']}" + (f" --topic \"{o.topic}\"" if topic else "") + (" " + " ".join(o.about) if about else ""))
+            return
+        print(l)
+    if about or topic:
+        print(f"{many(len(L), 'answer')}" + (", best match first. The whole answer: find A12 A40" if about else ""))
+        return
     for i, d in b.docs.items():
         print(f"{i} document: {d['title']}, {many(len(b.passages(i)), 'passage')}" + (" (OUT OF DATE)" if b.stale(d) else ""))
 
@@ -811,9 +1234,15 @@ def upkeep(o):
     soon = [x for x in L if not b.stale(x) and b.due(x) <= str(today() + timedelta(45))]
     c = b.clashes()
     dd = [(i, d) for i, d in b.docs.items() if b.stale(d)]
-    print(f"{many(len(L), 'answer')}, {many(len(b.docs), 'document')}. {len(old)} out of date, {len(soon)} due within 45 days, {many(len(c), 'pair')} found that disagree (only near-identical questions are compared)")
+    print(f"{many(len(L), 'answer')}, {many(len(b.docs), 'document')}. {len(old)} out of date, {len(soon)} due within 45 days, {many(len(c) + sum(bool(x.get('doubt')) for x in L), 'pair')} found that disagree (only near-identical questions are compared)")
     for x, y, why in c[:o.n]:
         print(f"DISAGREE {why}\n  {x['id']} {x['on']} {short(x['q'], 80)}: {short(x['a'], 90)}\n  {y['id']} {y['on']} {short(y['q'], 80)}: {short(y['a'], 90)}")
+    for x in L:
+        if x.get("doubt"):
+            print(f"TWO ANSWERS {x['id']} {short(x['q'], 80)}\n   kept: {short(x['a'], 90)}\n   the other, from the same day: {short(x['doubt'], 90)}\n   Settle it with: fresh {x['id']} if the kept one is right, or add")
+    lean_ = sum(len(x["a"]) < 160 and bool(re.search(r"\b(see|refer to|described in|documented in) (section|the |our |attached|appendix|policy)", x["a"], re.I)) for x in L)
+    if lean_ > 4:
+        print(f"THIN: {lean_} answers mostly point to another document. Add that document with: doc, so there is something to say")
     for i, d in dd:
         print(f"OLD DOCUMENT {i} {d['title']}, {d['on']}, was good until {b.due(d)}")
     for x in old[:o.n]:
@@ -901,15 +1330,9 @@ def open_job(o):
         for t in {s.get(r, c) for s in f.sheets for r in range(1, s.size()[0] + 1) for c in range(1, s.size()[1] + 1)}:
             if t and t not in asked and limit(t) and not o.limit:
                 print(f"THEIR RULE: {short(t, 240)}\n  If that is for every answer, open it with --limit \"{limit(t)[0]} {limit(t)[1]}\"")
-        first = {}
-        for q in qs:  # one box merged over several rows: the first question gets the text, the others keep only their pick
-            at = (q["sheet"], *q["text"]) if q.get("text") else None
-            if at and at in first and q.get("choice"):
-                del q["text"]
-            first.setdefault(at, q)
         spots = collections.Counter((q["sheet"], *q[k]) for q in qs for k in ("choice", "text") if q.get(k))
         if any(n > 1 for n in spots.values()):
-            print("NOTE: some questions share one answer cell (merged). Answer them together under the first and skip the others")
+            print("NOTE: some questions share one answer cell (merged). Their answers go in it together, each with its number")
     if o.limit:
         every = limit("up to " + o.limit)
         if not every:
@@ -923,11 +1346,11 @@ def open_job(o):
             print(f"  and {len(qs) - o.n} more. See them all with --n {len(qs)}")
         print("Nothing opened yet")
         return
-    name = slug(o.name or f"{o.customer} {today():%Y-%m}")
+    name = slug(o.name or f"{real(o.customer)} {today():%Y-%m}")
     d = b.p("jobs", name)
-    if os.path.exists(d):
+    if os.path.exists(os.path.join(d, "job.json")):
         raise Bad(f"there is already a questionnaire called {name}. Give this one its own --name")
-    os.makedirs(d)
+    os.makedirs(d, exist_ok=True)
     b.customer(o.customer, o.alias or [])
     J = {"name": name, "customer": o.customer, "due": day(o.due), "opened": str(today()), "file": os.path.basename(o.file), "kind": f.kind if f else "list", "questions": []}
     if f:
@@ -969,7 +1392,7 @@ def look(o):
 def fresh_same(b, q):
     """An answer that can be used again as it is: same question, in date, and nothing disagrees with it."""
     for x in b.twins(q["q"]):
-        if b.stale(x):
+        if b.stale(x) or x.get("doubt"):
             continue
         pick, text = x.get("pick", ""), x["a"]
         op = q.get("options")
@@ -1020,6 +1443,10 @@ def check(b, J, q, d, bad):
             items.append(x)
         if old:
             flags.append(f"{i} is out of date")
+        if x and x.get("doubt"):
+            flags.append(f"{i} was imported with a second answer from the same day: {short(x['doubt'], 160)}")
+        if x and x.get("note"):
+            flags.append(f"{i} comes with a note: {short(x['note'], 200)}")
     no = unproven(a, texts + [b.cfg["name"], J["customer"]])
     # "every quarter, not monthly" may repeat what they asked for, to say it isn't so
     no = [x for x in no if not (x.lower() in q["q"].lower() and a.lower().count(x.lower()) == 1 and re.search(r"\b(?:not|rather than|instead of) (?:every |within |in |the |a )?" + re.escape(x), a, re.I))]
@@ -1027,10 +1454,10 @@ def check(b, J, q, d, bad):
         bad.append(f"{n}: not in {', '.join(map(str, src))}: {', '.join(no)}")
     if q.get("options"):
         hit = next((v for v in q["options"] if v.lower() == pick.lower()), None)
-        if not hit and (pick or not a or not no_pick(q)):
+        if not hit and (pick or not a or not no_pick(q) and not d.get("ask")):
             bad.append(f"{n}: pick has to be one of: {' / '.join(q['options'])}")
         pick = hit or pick
-    elif q.get("choice") and not pick and not (a and no_pick(q)):
+    elif q.get("choice") and not pick and not (a and (no_pick(q) or d.get("ask"))):
         bad.append(f"{n}: this one needs a pick, such as Yes or No")
     elif pick and not q.get("choice") and J["kind"] != "list":
         bad.append(f"{n}: there is nowhere to put a pick. Say it in the answer")
@@ -1053,10 +1480,12 @@ def check(b, J, q, d, bad):
         bad.append(f"{n}: still has a blank to fill in it")
     me = lean(pick, a)
     for x in items:
+        it = lean(x.get("pick"), x["a"])
         if any(same(s) == same(q["q"]) for s in [x["q"]] + x.get("also", [])):
-            it = lean(x.get("pick"), x["a"])
             if me and it and me != it:
                 flags.append(f"{x['id']} said {it} to this same question")
+        elif me and it and {me, it} == {"yes", "no"} and x is items[0] and pick and x.get("pick"):
+            flags.append(f"{x['id']} says {it} and this says {me}. Right only if they ask it the other way round")
     if a and not all(same(a) == same(named(x["a"], J["customer"])) for x in items[:1]):
         mine, theirs = set(words(a)), set(words(" ".join(texts)))
         if len(mine) >= 6 and len(mine - theirs) / len(mine) > .5:
@@ -1064,7 +1493,8 @@ def check(b, J, q, d, bad):
     if POINTS.fullmatch(a) or re.search(r"\b(same as|as|see) (above|below)\b", a, re.I):
         flags.append("points at another answer that may not be next to it here")
     far = ""
-    if not set(words(q["q"])) & set(words(" ".join(texts))):
+    known = "new" in map(str, src) or any(same(t) == same(q["q"]) for x in items for t in [x["q"]] + x.get("also", []))
+    if not known and not {i for i, e in b.find(q["q"], 6) if e in (True, False)} & set(map(str, src)):
         far = next((f"{i} answers \"{b.items[i]['q']}\"" if i in b.items else f"{i} is from {b.source(i)[1]}" for i in map(str, src) if i != "new"), "")
     more = {}
     for k, v in (d.get("more") or {}).items():
@@ -1078,6 +1508,9 @@ def check(b, J, q, d, bad):
             bad.append(f"{n}: {k} names another customer")
         else:
             more[k] = v
+            loose = unproven(v, texts + [b.cfg["name"], J["customer"], q["q"]])
+            if loose:
+                flags.append(f"column {k} says {', '.join(loose[:3])}, which isn't in the source")
     if d.get("note"):
         flags.append(str(d["note"]))
     if d.get("ask"):
@@ -1093,7 +1526,10 @@ def fill(o):
         clash = {x["id"] for p in b.clashes() for x in p[:2]}
         L = [d for q in J["questions"] if q["state"] == "open" for d in [fresh_same(b, q)] if d and d["from"][0] not in clash]
     else:
-        L = json.load(sys.stdin) if o.file == "-" else load(o.file)
+        try:
+            L = json.load(sys.stdin) if o.file == "-" else load(o.file)
+        except (ValueError, RecursionError) as e:
+            raise Bad(f"the drafts aren't good JSON: {e}")
         L = [L] if isinstance(L, dict) else L
     if not isinstance(L, list) or not all(isinstance(d, dict) for d in L):
         raise Bad("drafts are a JSON list of objects")
@@ -1155,6 +1591,7 @@ def next_(o):
     L = [q for q in J["questions"] if q["state"] == "open"]
     if o.only:
         L = [q for q in J["questions"] if q["n"] in o.only]
+        o.n = len(L)
     lost = []
     for q in L[:o.n]:
         print(f"#{q['n']} {('(' + q['id'] + ') ') if q.get('id') else ''}{('[' + short(q['section'], 50) + '] ') if q.get('section') else ''}{q['q']}")
@@ -1171,14 +1608,15 @@ def next_(o):
         hits = b.find(q["q"], o.top)
         for i, e in hits:
             show_source(b, i, e, q["q"])
-        if not any(e is not None and e != "loose" for _, e in hits):
+        if not any(e in (True, False) for _, e in hits):
             lost.append(q["n"])
         if not hits:
             print("  nothing here in these words")
         print()
+    long = sum(len(short(x["q"], 110)) + 6 for x in b.live()) > 12000
     if lost and b.live():
-        print(f"NO GOOD MATCH IN WORDS for {', '.join('#' + str(n) for n in lost)}. Before asking anyone, look by meaning " + ("in the whole library with: list\n" if len(b.live()) > 150 else "here:"))
-        if len(b.live()) <= 150:
+        print(f"NO GOOD MATCH IN WORDS for {', '.join('#' + str(n) for n in lost)}. Before asking anyone, look by meaning " + ("in the library with: list, then list and a few words the answer might use\n" if long else "here:"))
+        if not long:
             list_(o)
             print()
     left = len([q for q in L if q["state"] == "open"]) - o.n
@@ -1189,12 +1627,11 @@ def uneven(J):
     """Answers in the same questionnaire that contradict each other."""
     L = [(q, set(words(q["q"])), set(re.findall(r"\w+", plainly(q["q"])))) for q in J["questions"] if q.get("answer") or q.get("pick")]
     out = []
-    for i, (q, w, r) in enumerate(L):
-        for p, v, s in L[i + 1:]:
-            if len(w & v) / max(len(w | v), 1) >= .6 and not (r ^ s) & OPPOSITE:
-                why = disagree({"a": q.get("answer", ""), "pick": q.get("pick")}, {"a": p.get("answer", ""), "pick": p.get("pick")})
-                if why:
-                    out.append((q["n"], p["n"], why))
+    for i, j in near([w for _, w, _ in L], .6):
+        (q, _, r), (p, _, s) = L[i], L[j]
+        why = "" if (r ^ s) & OPPOSITE else disagree({"a": q.get("answer", ""), "pick": q.get("pick")}, {"a": p.get("answer", ""), "pick": p.get("pick")})
+        if why:
+            out.append((q["n"], p["n"], why))
     return out
 
 
@@ -1208,7 +1645,11 @@ def status(o):
     if not o.job:
         j = b.p("jobs")
         for x in sorted(os.listdir(j)) if os.path.isdir(j) else []:
-            J = load(os.path.join(j, x, "job.json"))
+            try:
+                J = load(os.path.join(j, x, "job.json"))
+            except Bad as e:
+                print(f"{x}: can't be opened, {e}")
+                continue
             if J:
                 print(f"{x}: {J['customer']}, " + (f"due {J['due']}, " if J.get("due") else "") + count(J) + (f", sent {J['sent']}" if J.get("sent") else ""))
         return
@@ -1266,7 +1707,7 @@ def sheet(o):
     """A small Excel file one colleague can answer or approve in, without Claude."""
     b = Book(o.dir)
     path, J = job(b, o.job)
-    L = [q for q in J["questions"] if (q["state"] in ("draft", "check") if o.review else (owes(q) or "").lower() == o.who.lower())]
+    L = [q for q in J["questions"] if (q["state"] in ("draft", "check") and (not o.only or q["n"] in o.only) if o.review else (owes(q) or "").lower() == o.who.lower())]
     if not L:
         who = sorted({q["who"] for q in J["questions"] if owes(q)})
         raise Bad("nothing is drafted for a review" if o.review else f"nothing is waiting for {o.who}. " + (f"Waiting: {', '.join(who)}" if who else "Nobody owes an answer"))
@@ -1284,7 +1725,7 @@ def sheet(o):
             if (q.get("options") or q.get("choice")) and not no_pick(q):
                 lists[r, 4] = q.get("options") or q.get("hint") or ["Yes", "No", "Partial", "N/A"]
             cap = f"\n(at most {q['limit'][0]} {q['limit'][1]}s)" if q.get("limit") else ""
-            rows_.append([str(q["n"]), q["q"] + cap, b.mask_all((f"We would say: {q['answer']}\nStill missing: " if q.get("answer") else "") + q.get("why", ""), J["customer"]), "", "", ""])
+            rows_.append([str(q["n"]), q["q"] + cap, b.mask_all((f"We would say: {q['answer']}\nPlease confirm or add: " if q.get("answer") else "") + q.get("why", ""), J["customer"]), "", "", ""])
         note = due + "Fill in the shaded cells. Write it the way the customer should read it. If you don't know, say who would. Save the file and send it back."
         data = files.workbook("Questions", f"{J['customer']}: {many(len(L), 'question')} for {o.who}", note, ASK, rows_, [6, 52, 42, 12, 62, 16], (4, 5, 6), lists)
     out = o.out or os.path.join(path, f"{'Review' if o.review else 'Questions'} for {o.who}, {J['customer']}.xlsx".replace("/", "-"))
@@ -1379,6 +1820,7 @@ def back(o):
         got += 1
         if old:
             print(f"{i} CHANGED {short(old['q'], 80)}\n   was: {short(old['a'])}\n   now: {short(a or pick)}")
+    b.commit()
     save(os.path.join(path, "job.json"), J)
     print(f"{many(got, 'answer')} from {o.by} {'approved' if review else 'taken in as drafts, and kept in the library'}")
     for x in left:
@@ -1457,15 +1899,20 @@ def export(o):
         if not out.lower().endswith("." + ext.lower()):
             raise Bad(f"their file is .{ext}, so the answer has to be too")
         f = files.read(src)
-        put_in = {}
+        put_in, first = {}, {}
         for q in L:
             both = q.get("choice") and q.get("text")
             for k, v in (("choice", q.get("pick")), ("text", q.get("answer"))):
                 if q.get(k) and v:
                     at = (q["sheet"], *q[k])
-                    if at in put_in:
+                    if at in put_in and k == "choice":
                         raise Bad(f"#{q['n']} shares its answer cell with an earlier question. Skip one of them")
-                    put_in[at] = v
+                    if at in put_in:  # one box merged over several questions
+                        p = first.pop(at, None)
+                        put_in[at] = (f"{p.get('id') or '#' + str(p['n'])}: {put_in[at]}" if p else put_in[at]) + f"\n{q.get('id') or '#' + str(q['n'])}: {v}"
+                    else:
+                        first[at] = q
+                        put_in[at] = v
             for k, v in q.get("extra", {}).items():
                 if v:
                     put_in[q["sheet"], q["row"], files.col(k)] = v
@@ -1545,10 +1992,11 @@ def keep(o):
             n["used again"] += 1
             continue
         until = min((x["until"] for x in src if x.get("until")), default="")
-        what, i, old = add_item(b, b.mask(q["q"], J["customer"]), b.mask(a or pick, J["customer"]), pick, f"Sent to {J['customer']}", q["on"], by=q["by"], topic=q.get("section", ""), until=until)
+        what, i, old = add_item(b, b.mask(q["q"], J["customer"]), b.mask(a or pick, J["customer"]), pick, f"Sent to {J['customer']}", q["on"], by=q["by"], topic=b.mask(q.get("section", ""), J["customer"]), until=until)
         n[what] += 1
         if what == "changed":
             print(f"{i} CHANGED {short(old['q'], 80)}\n   was: {short(old['a'])}\n   now: {short(a or pick)}")
+    b.commit()
     print("Library: " + (", ".join(f"{v} {k}" for k, v in n.items()) or "nothing approved to keep"))
 
 
@@ -1558,16 +2006,63 @@ def forget(o):
         raise Bad(f"this erases {o.job} and its files for good. The library keeps what it learned. Add --yes")
     d = job_dir(b, o.job)
     shutil.rmtree(d)
+    if os.path.exists(b.p("answers.html")):  # a page made earlier may show it. view makes it again
+        os.remove(b.p("answers.html"))
     print(f"Erased {os.path.basename(d)}")
 
 
 def view(o):
     import page
     b = Book(o.dir)
-    J = job(b, o.job)[1] if o.job else None
-    out = o.out or b.p("answers.html")
+    path, J = job(b, o.job) if o.job else (b.root, None)
+    out = o.out or os.path.join(path, "answers.html")  # with the questionnaire, so that it goes when that is forgotten
     page.write(sys.modules[__name__], b, J, out)
     print(f"Wrote {out}")
+
+
+def repair(o):
+    """Shows damaged lines in the library, and with --yes puts them aside so that the rest opens again."""
+    p = os.path.join(o.dir, "library.jsonl")
+    good, bad, cut = lines(p)
+    if not bad and not cut:
+        print(f"Nothing is damaged. {many(len(good), 'change')} read")
+        return
+    L = [l.decode("utf-8", "replace") for _, l in bad] + ([cut[1].decode("utf-8", "replace")] if cut else [])
+    print(f"{many(len(good), 'change')} can be read, {len(L)} can't:")
+    for l in L[:20]:
+        print("  " + short(l, 300))
+    if not o.yes:
+        print("If one of these retired or changed an answer, that is lost and the older answer comes back. To put them aside and open the rest: repair --yes")
+        return
+    n = 1
+    while os.path.exists(f"{p}.{n}.bak"):
+        n += 1
+    shutil.copyfile(p, f"{p}.{n}.bak")
+    put(os.path.join(o.dir, "library.damaged.txt"), "\n".join(L) + "\n")
+    put(p, "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in good))
+    print(f"Repaired. The library as it was is in {os.path.basename(p)}.{n}.bak, the damaged lines in library.damaged.txt")
+
+
+PAGE = 27000  # what Claude can read of one command before the middle goes missing
+
+
+def paged(o):
+    """Runs the command. A very long output stops at a line and says so, instead of being cut somewhere by whatever reads it."""
+    real, sys.stdout = sys.stdout, io.StringIO()
+    try:
+        return o.fn(o) or 0
+    finally:
+        s, sys.stdout = sys.stdout.getvalue(), real
+        if len(s) > PAGE and not o.full:
+            at = s.rfind("\n", 0, PAGE - 2500) + 1
+            tail = s.rstrip("\n").split("\n")[-3:]
+            print(s[:at] + f"\nCUT HERE: {s[at:].count(chr(10))} more lines. Ask for fewer at a time (some numbers, --n, --topic), or put --full before the command and send the output to a file\n\n" + "\n".join(short(x, 500) for x in tail))
+        else:
+            real.write(s)
+        real.flush()
+
+
+READS = ("export-library", "look", "find", "list", "upkeep", "next", "status", "show", "history", "view", "sheet")
 
 
 def main(argv=None):
@@ -1575,7 +2070,8 @@ def main(argv=None):
         if hasattr(s, "reconfigure"):
             s.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--dir", default="answers")
+    p.add_argument("--dir", default="answers", help="the answers folder")
+    p.add_argument("--full", action="store_true", help="never cut a long output short")
     p.add_argument("--version", action="version", version=VERSION)
     S = p.add_subparsers(dest="cmd", required=True)
 
@@ -1596,39 +2092,54 @@ def main(argv=None):
     num = lambda d: ("--n", dict(type=int, default=d, help=f"how many to show ({d})"))
     cmd("init", init, ("--name", dict(required=True)))
     cmd("config", config, ("key", dict(nargs="?")), ("value", dict(nargs="?", default="-")))
-    cmd("look", look, ("file", {}), ("--sheet", {}), ("--row", dict(type=int, default=1)), num(25))
+    cmd("look", look, ("file", {}), ("--sheet", {}), ("--row", dict(type=int, default=1)), num(60))
     cmd("learn", learn, ("file", {}), ("--customer", dict(required=True)), ON, M, LK, AL, num(8))
+    cmd("import", import_, ("file", {}), ("--from", dict(dest="source", required=True, help="the tool it comes from, such as Loopio")), ("--dates", dict(help="a second export of the same library that has the review dates")), ("--on", dict(help="for answers without a date of their own")), LK, num(8))
+    cmd("export-library", export_library, ("--out", dict(required=True, help="a file ending in .xlsx, .csv or .json")))
     cmd("doc", doc, ("file", {}), ("--title", {}), ON, UN)
     cmd("add", add, ("--q", dict(required=True)), ("--a", dict(required=True)), ("--pick", {}), BY, ("--source", {}), ("--on", dict(default="today")), UN)
     for w in ("retire", "restore", "fresh", "history"):
         cmd(w, edit, ("id", {}), ("--why", {}), BY, UN)
         S.choices[w].set_defaults(what=w)
-    cmd("find", find, ("q", {}), num(6))
-    cmd("list", list_)
+    cmd("find", find, ("q", dict(nargs="+", help="a question, or the numbers of answers to show whole: A12 A40")), num(6))
+    cmd("list", list_, ("about", dict(nargs="*", help="only questions with one of these words, or a word that means the same")), ("--topic", dict(help="only this topic")), ("--all", dict(action="store_true", help="every question, however many")), ("--after", dict(help="go on after this one, such as A230")))
     cmd("upkeep", upkeep, num(20))
     cmd("open", open_job, ("file", {}), ("--customer", dict(required=True)), ("--due", {}), ("--name", dict(help="what to call this job")), M, LK, AL, OV, ("--limit", dict(help='length limit for every answer: "300 char" or "200 word"')), num(60))
     cmd("next", next_, JOB, num(8), ("--top", dict(type=int, default=4, help="sources shown per question (4)")), ("--only", dict(type=int, nargs="+")))
     cmd("fill", fill, JOB, ("file", dict(nargs="?", default="-")), ("--same", dict(action="store_true")), OV)
     cmd("status", status, ("job", dict(nargs="?")))
     cmd("show", show, JOB, ("n", dict(nargs="*")))
-    cmd("sheet", sheet, JOB, ("who", {}), ("--review", dict(action="store_true")), ("--by-day", {}), ("--out", {}))
+    cmd("sheet", sheet, JOB, ("who", {}), ("--review", dict(action="store_true", help="every draft, to approve")), ("--only", dict(type=int, nargs="+", help="with --review, just these questions")), ("--by-day", {}), ("--out", {}))
     cmd("back", back, JOB, ("file", {}), ("--by", dict(required=True)))
     cmd("approve", approve, JOB, ("n", dict(nargs="*")), BY, ("--clean", dict(action="store_true")))
     cmd("export", export, JOB, ("--out", {}), ("--draft", dict(action="store_true")))
     cmd("keep", keep, JOB)
     cmd("forget", forget, JOB, ("--yes", dict(action="store_true")))
+    cmd("repair", repair, ("--yes", dict(action="store_true")))
     cmd("view", view, ("job", dict(nargs="?")), ("--out", {}))
     o = p.parse_args(argv)
     try:
-        return o.fn(o) or 0
+        if o.cmd in READS:
+            return paged(o)
+        with Turn(o.dir):
+            return paged(o)
     except Bad as e:
         print(f"Not done: {e}", file=sys.stderr)
+        return 1
+    except (IsADirectoryError, NotADirectoryError) as e:
+        print(f"Not done: {e.filename} is a folder where a file was expected, or the other way round", file=sys.stderr)
+        return 1
+    except PermissionError as e:
+        print(f"Not done: can't open or save {e.filename}. If it is open in Excel or Word, close it there first", file=sys.stderr)
         return 1
     except BrokenPipeError:  # the reader, such as head, had seen enough
         os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
         return 0
     except FileNotFoundError as e:
         print(f"Not done: there is no {e.filename}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"Not done: {e.strerror or e}{': ' + str(e.filename) if e.filename else ''}. Nothing half-written was left behind", file=sys.stderr)
         return 1
 
 

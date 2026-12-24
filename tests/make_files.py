@@ -1,5 +1,5 @@
 """Makes the example questionnaires in tests/files. Needs openpyxl and python-docx; the tests themselves don't."""
-import os
+import datetime, os
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill, Border, Side
 from openpyxl.worksheet.datavalidation import DataValidation
@@ -228,4 +228,51 @@ def controls():
     d.save(f"{H}/controls.docx")
 
 
-past(), new(), word(), layouts(), lookup(), controls()
+def crosses():
+    """A column for Yes, one for No, one for N/A, under a merged heading, with an X to put in one of them."""
+    w = Workbook()
+    s = w.active
+    s.title = "Assessment"
+    s.append(["No.", "Group", "Control questions", "Your answers", None, None, "Notes", "Framework mapping"])
+    s.append([None, None, None, "Yes", "No", "Not Applicable", None, "ISO 27001"])
+    s.merge_cells("D1:F1")
+    for i, q in enumerate(["Is customer data encrypted at rest?", "Do you support single sign-on for customers?", "Do you hold cyber insurance?", "Do you share data with advertisers?"], 1):
+        s.append([f"C-{i}", "G-1", q, None, None, None, None, "A.10"])
+    s["D6"] = "x"
+    s.merge_cells("G4:G5")
+    w.save(f"{H}/crosses.xlsx")
+    d = docx.Document()
+    t = d.add_table(1, 4)
+    for c, h in zip(t.rows[0].cells, ("Question", "Yes", "No", "Comments")):
+        c.text = h
+    for q in ("Is customer data encrypted at rest?", "Do you hold cyber insurance?"):
+        c = t.add_row().cells
+        c[0].text, c[1].text, c[2].text = q, "\u2610", "\u2610"
+    t = d.add_table(1, 2)
+    for c, h in zip(t.rows[0].cells, ("Question", "Answer")):
+        c.text = h
+    for q in ("Vendor name", "Address", "Website", "What does your service do?"):
+        t.add_row().cells[0].text = q
+    d.save(f"{H}/crosses.docx")
+
+
+def exports():
+    """Shaped like a Loopio library backup (answers, no dates) and its library report (dates, no answers)."""
+    w = Workbook()
+    s = w.active
+    s.append(["Stack", "Category", "Sub-Category", "Question", "Alternate Questions", "Answer", "Compliance", "Tags", "Alert"])
+    s.append(["Security", "Data", "Encryption", "Is data encrypted at rest?", "Do you encrypt stored data?\nAre databases encrypted?", "<p>Yes, with <strong>AES-256</strong>.</p><ul><li>Databases</li><li>Backups &amp; logs</li></ul>", "Yes", "encryption, aes", None])
+    s.append(["Security", "Data", "Backups", "How often are backups taken?", None, "Every 6 hours, kept for 35 days.", None, "backup", "Not for customers in the EU"])
+    s.append(["Company", None, None, "How many people work for you?", None, "We have 210 staff and would love to work with [Customer Name].", None, None, None])
+    s.append(["Company", None, None, "How many people work for you?", None, "We have 180 staff.", None, None, None])
+    s.append(["Company", None, None, "Where is your office?", None, None, None, None, None])
+    w.save(f"{H}/library backup.xlsx")
+    w = Workbook()
+    s = w.active
+    s.append(["Entry ID", "Question", "Stack", "Category", "Freshness Score", "Entry Owner", "Latest Reviewer", "Latest Review Date", "Next Review Cycle", "Created Date"])
+    s.append([11, "Is data encrypted at rest?", "Security", "Data", 90, "Priya Nair", "Priya Nair", datetime.datetime(2026, 9, 1), datetime.datetime(2027, 3, 1), datetime.datetime(2020, 1, 1)])
+    s.append([12, "How often are backups taken?", "Security", "Data", 20, "Lee Park", None, None, None, datetime.datetime(2023, 2, 1)])
+    w.save(f"{H}/library report.xlsx")
+
+
+past(), new(), word(), layouts(), lookup(), controls(), crosses(), exports()

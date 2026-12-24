@@ -3,12 +3,13 @@
 Every file becomes sheets of cells. A Word table is a sheet; the running text of a Word file is one more
 sheet, with each paragraph in column A and whatever follows a question in column B.
 Writing changes only the cells it is given: the rest of the file is copied byte for byte."""
-import csv, io, itertools, re, zipfile
+import csv, io, itertools, re, zipfile, zlib
 from datetime import datetime, timedelta
 from xml.parsers import expat
 from xml.sax.saxutils import escape
 
 LIMIT = 120 * 1024 * 1024
+csv.field_size_limit(LIMIT)
 
 
 class Bad(Exception):
@@ -63,8 +64,6 @@ class Node:
 
 def tree(data):
     """a..b is the whole element, inner..close what is inside it, all in bytes."""
-    if b"<!DOCTYPE" in data[:2000]:
-        raise Bad("this file declares its own document type, which Office files never do. Not opened")
     p = expat.ParserCreate()
     p.buffer_text = True
     top = Node()
@@ -101,7 +100,10 @@ def tree(data):
     def chars(s):
         stack[-1].text += s
 
-    p.StartElementHandler, p.EndElementHandler, p.CharacterDataHandler = start, end, chars
+    def doctype(*a):
+        raise Bad("this file declares its own document type, which Office files never do. Not opened")
+
+    p.StartElementHandler, p.EndElementHandler, p.CharacterDataHandler, p.StartDoctypeDeclHandler = start, end, chars, doctype
     try:
         p.Parse(data, True)
     except expat.ExpatError as e:
@@ -128,6 +130,8 @@ class Sheet:
         self.name, self.hidden = name, hidden
         self.cells, self.lists, self.merged, self.formulas = {}, [], [], set()
         self.unworked = {}  # formulas saved without their result
+        self._size = 0, 0, 0
+        self.marks = []
 
     def get(self, r, c):
         return self.cells.get((r, c), "")
@@ -145,7 +149,67 @@ class Sheet:
         return r, c
 
     def size(self):
-        return max((r for r, c in self.cells), default=0), max((c for r, c in self.cells), default=0)
+        if self._size[0] != len(self.cells):
+            self._size = len(self.cells), max((r for r, c in self.cells), default=0), max((c for r, c in self.cells), default=0)
+        return self._size[1:]
+
+
+MARK = re.compile(r"[xX✓✔√☒☑■●•*1]|yes|y|true", re.I)
+LABEL = re.compile(r"yes|no|n/?a|not applicable|partial(ly)?|partly|don.?t know|unknown|planned|(fully |partially |non[- ]?|not )?compl(y|ies|iant)|does not comply|(fully |partially |not )?met|exceeds?", re.I)
+
+
+def marks(s):
+    """Some forms have a column for Yes, one for No and one for N/A, to put an X in. Those become one choice,
+    kept in the first of the columns. s.marks: (first row, last row, first column, {choice: column}, the mark)."""
+    s.marks = []
+    R, W = s.size()
+    rows = {}
+    for (r, c), v in s.cells.items():
+        if len(v) < 24 and LABEL.fullmatch(v.strip(" :?.")):
+            rows.setdefault(r, []).append(c)
+    heads = []
+    runs_ = []  # the labels that stand next to each other: "No." over the numbers is not one of them
+    for r, cs in sorted(rows.items()):
+        run = []
+        for c in sorted(cs):
+            if run and any(s.get(r, k) for k in range(run[-1] + 1, c)):
+                runs_.append((r, run))
+                run = []
+            run.append(c)
+        runs_.append((r, run))
+    for r, cs in runs_:
+        names = [s.get(r, c).strip(" :?.") for c in cs]
+        low = [n.lower() for n in names]
+        if len(cs) < 2 or len(set(low)) < len(low) or cs[-1] - cs[0] > 2 * len(cs):
+            continue
+        if not (low[0][0] in "yfcme" and any(re.match("no|does not", n) for n in low)) or any(asks(s.get(r, c)) for c in range(1, cs[0])):
+            continue
+        heads.append((r, cs, names))
+    for k, (r, cs, names) in enumerate(heads):
+        end = heads[k + 1][0] - 1 if k + 1 < len(heads) else R
+        body = [s.get(i, c) for i in range(r + 1, end + 1) for c in cs]
+        if end - r < 1 or not all(not v or len(v) < 6 and (MARK.fullmatch(v) or v in BOX) for v in body):
+            continue
+        used = [v for v in body if v and v not in BOX and v not in "☒☑"]
+        s.marks.append((r + 1, end, cs[0], dict(zip(names, cs)), max(set(used), key=used.count) if used else "X"))
+        for i in range(r + 1, end + 1):
+            on = [n for n, c in zip(names, cs) if s.get(i, c) and s.get(i, c) not in BOX]
+            for c in cs:
+                s.cells.pop((i, c), None)
+            if on:
+                s.cells[i, cs[0]] = on[0] if len(on) == 1 else " and ".join(on)
+        for c in cs[1:]:
+            s.cells.pop((r, c), None)
+        s.cells[r, cs[0]] = " / ".join(names)
+        s.lists.insert(0, ((r + 1, cs[0], end, cs[0]), names))
+
+
+def marked(s, r, c, v):
+    """Where the X for this choice goes, or None when the cell just takes the words. {column: mark, or "" to clear}"""
+    for a, b, first, cols, mark in s.marks:
+        if a <= r <= b and c == first and v in cols:
+            return {k: mark if n == v else "" for n, k in cols.items()}
+    return None
 
 
 class Office:
@@ -159,14 +223,20 @@ class Office:
             raise Bad("not an Excel or Word file, or it is damaged")
         if sum(i.file_size for i in self.zip.infolist()) > LIMIT:
             raise Bad("too big to open safely")
+        try:  # all of it now, so that a damaged picture shows up here and not on the day the answers are due
+            self.raw = {i.filename: self.zip.read(i) for i in self.zip.infolist()}
+        except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, NotImplementedError, ValueError) as e:
+            raise Bad(f"part of the file can't be read, so it is damaged or locked: {e}")
 
     def part(self, name):
-        try:
-            d = self.zip.read(name)
-        except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as e:
-            raise Bad(f"part of the file can't be read: {e}")
-        if d[:2] in (b"\xff\xfe", b"\xfe\xff"):
-            d = re.sub(r'encoding="[^"]*"', 'encoding="UTF-8"', d.decode("utf-16"), count=1).encode()
+        d = self.raw[name]
+        m = re.match(rb"""(?:\xef\xbb\xbf)?<\?xml[^>]*encoding=["']([\w.-]+)""", d[:200])
+        enc = "utf-16" if d[:2] in (b"\xff\xfe", b"\xfe\xff") else m[1].decode().lower() if m else "utf-8"
+        if enc not in ("utf-8", "utf8", "us-ascii"):
+            try:
+                d = re.sub(r"""encoding=["'][^"']*["']""", 'encoding="UTF-8"', d.decode(enc), count=1).encode()
+            except (UnicodeError, LookupError) as e:
+                raise Bad(f"part of the file can't be read: {e}")
         return d
 
     def rels(self, name):
@@ -187,7 +257,7 @@ class Office:
         o = io.BytesIO()
         with zipfile.ZipFile(o, "w", zipfile.ZIP_DEFLATED) as z:
             for i in self.zip.infolist():
-                z.writestr(i, changed.get(i.filename) or self.zip.read(i.filename), compress_type=i.compress_type)
+                z.writestr(i, changed.get(i.filename) or self.raw[i.filename], compress_type=i.compress_type)
         return o.getvalue()
 
 
@@ -221,11 +291,13 @@ class Excel(Office):
         names = {d.at.get("name", "").lower(): d.text for d in book.all("definedName")}
         for sh in self.sheets:
             self._lists(sh, names)
+            marks(sh)
         self.trees = {}
 
     @staticmethod
     def _text(n):
-        return "".join(t.text for t in n.all("t") if t.up.tag != "rPh")
+        s = "".join(t.text for t in n.all("t") if t.up.tag != "rPh")
+        return re.sub("_x([0-9A-Fa-f]{4})_", lambda m: clean(chr(int(m[1], 16))) if not 0xd800 <= int(m[1], 16) < 0xe000 else "", s) if "_x" in s else s
 
     def _formats(self, path):
         self.fmt = []
@@ -281,6 +353,7 @@ class Excel(Office):
                     if not v and x.kid("f").text:
                         sh.unworked[r, c] = x.kid("f").text
         sh.merged = [area(m.at["ref"]) for m in t.all("mergeCell") if "ref" in m.at]
+        sh.raw = set(sh.cells)
 
     def _work_out(self, sh, at, depth):
         """Some programs save a form without the results of its formulas. Forms use lookups to show their questions, so do those."""
@@ -352,7 +425,10 @@ class Excel(Office):
         changed = {}
         by = {}
         for (s, r, c), v in answers.items():
-            by.setdefault(s, {}).setdefault(r, {})[c] = clean(v)[:32767]
+            sh, v = next(x for x in self.sheets if x.name == s), clean(v)[:32767]
+            for k, w in (marked(sh, r, c, v) or {c: v}).items():
+                if w or (r, k) in sh.raw:
+                    by.setdefault(s, {}).setdefault(r, {})[k] = w
         for s, rows in by.items():
             sh = next(x for x in self.sheets if x.name == s)
             data = self.part(self.paths[s])
@@ -366,6 +442,9 @@ class Excel(Office):
 
             def cell(r, c, v, style=None):
                 st = f' s="{style}"' if style else ""
+                if not v:
+                    return f'<{p}c r="{letter(c)}{r}"{st}/>'
+                v = re.sub("_(?=x[0-9A-Fa-f]{4}_)", "_x005F_", v)
                 o = sh.options(r, c)
                 if o and v in o and re.fullmatch(r"-?(0|[1-9]\d{0,14})(\.\d+)?", v):
                     return f'<{p}c r="{letter(c)}{r}"{st}><{p}v>{v}</{p}v></{p}c>'
@@ -452,8 +531,11 @@ def tick(text, label):
     return text[:at] + "☒" + text[at + 1:]
 
 
+TELLS = re.compile(r"\W*(please |kindly )?(complete|fill (in|out)|return|submit|respond to|answer) (and return |to )?(all|each|every|the|this|these|your)\b[^?]*", re.I)
+
+
 def asks(s):
-    return len(s.split()) >= 3 and (s.rstrip(" .)*:").endswith("?") or bool(re.search(r"\?(\s|$)", s)) or bool(ASKS.match(s)))
+    return not TELLS.fullmatch(s) and len(s.split()) >= 3 and (s.rstrip(" .)*:").endswith("?") or bool(re.search(r"\?(\s|$)", s)) or bool(ASKS.match(s)))
 
 
 class Word(Office):
@@ -558,6 +640,8 @@ class Word(Office):
                             w = next((g.at.get("w:val", "1") for g in tc.all("gridSpan")), "1")
                             c += int(w) if w.isdigit() else 1
                     sh.cells = {q: v for q, v in sh.cells.items() if v}
+                sh.own = set(self.spots[sh.name])
+                marks(sh)
                 self.sheets.append(sh)
             elif k.tag in ("sdt", "sdtContent", "ins", "customXml", "smartTag"):
                 self._walk(k, styles)
@@ -604,16 +688,37 @@ class Word(Office):
         edits += [(x.a, x.b, "") for x in m.kid("sdtContent").all("rStyle") if any("laceholder" in y for y in x.at.values())]
         return edits
 
+    def _mark(self, tc, v, edits, raw):
+        """An X in this cell, or its own box ticked or cleared."""
+        t = self._text(tc)
+        if any(b in t for b in BOX) and v:
+            edits += self._choose(tc, labels(t)[0])
+        elif v or t and t not in BOX:
+            edits.append(self._cell(tc, v, raw))
+
+    def _cell(self, tc, v, raw):
+        p, first = tc.pre, next(tc.all("p"), None)
+        ppr = raw(first.kid("pPr")) if first is not None else ""
+        run = next(first.all("r"), None) if first is not None else None
+        rpr = raw(run.kid("rPr")) if run else ""
+        if not rpr and first is not None and first.kid("pPr") is not None:
+            rpr = raw(first.kid("pPr").kid("rPr"))
+        a = tc.kid("tcPr").b if tc.kid("tcPr") is not None else tc.inner
+        return a, tc.close, f"<{p}p>{ppr}" + runs(v, p, plain(rpr)) + f"</{p}p>"
+
     def write(self, answers):
         edits, d = [], self.data
         raw = lambda n: d[n.a:n.b].decode() if n is not None else ""
 
-        def runs(v, p, rpr):
-            return f"<{p}r>{rpr}" + f"<{p}br/>".join(f'<{p}t xml:space="preserve">{escape(x)}</{p}t>' for x in v.split("\n")) + f"</{p}r>"
-
         for (s, r, c), v in answers.items():
             v = clean(v)
             sh = next(x for x in self.sheets if x.name == s)
+            m = marked(sh, r, c, v)
+            if m:
+                for k, w in m.items():
+                    if (r, k) in self.spots[s]:
+                        self._mark(self.spots[s][r, k], w, edits, raw)
+                continue
             if v in (sh.options(r, c) or []):
                 edits += self._choose(self.paras[sh.boxes[r] - 1][0] if s == "Text" else self.spots[s][r, c], v)
                 continue
@@ -631,15 +736,7 @@ class Word(Office):
                     continue
                 edits.append((q.b, q.b, f"<{p}p>" + runs(v, p, self._look(q, raw)) + f"</{p}p>"))
                 continue
-            tc = self.spots[s][r, c]
-            p, first = tc.pre, next(tc.all("p"), None)
-            ppr = raw(first.kid("pPr")) if first is not None else ""
-            run = next(first.all("r"), None) if first is not None else None
-            rpr = raw(run.kid("rPr")) if run else ""
-            if not rpr and first is not None and first.kid("pPr") is not None:
-                rpr = raw(first.kid("pPr").kid("rPr"))
-            a = tc.kid("tcPr").b if tc.kid("tcPr") is not None else tc.inner
-            edits.append((a, tc.close, f"<{p}p>{ppr}" + runs(v, p, plain(rpr)) + f"</{p}p>"))
+            edits.append(self._cell(self.spots[s][r, c], v, raw))
         return self.save({"word/document.xml": splice(d, edits)})
 
     def place(self, s, r, c):
@@ -649,6 +746,10 @@ class Word(Office):
     def _look(q, raw):
         r = next(q.all("r"), None)
         return plain(re.sub(r"<\w+:(b|bCs|i|iCs|u|color|caps)(\s[^>]*)?/>", "", raw(r.kid("rPr")) if r else ""))
+
+
+def runs(v, p, rpr):
+    return f"<{p}r>{rpr}" + f"<{p}br/>".join(f'<{p}t xml:space="preserve">{escape(x)}</{p}t>' for x in v.split("\n")) + f"</{p}r>"
 
 
 def plain(rpr):
@@ -671,6 +772,7 @@ class Csv:
         self.rows = list(csv.reader(io.StringIO(text, newline=""), **self.d))
         s = Sheet("Sheet")
         s.cells = {(r, c): v.strip() for r, row in enumerate(self.rows, 1) for c, v in enumerate(row, 1) if v.strip()}
+        marks(s)
         self.sheets = [s]
 
     @staticmethod
@@ -682,29 +784,36 @@ class Csv:
 
     def write(self, answers):
         rows = [list(r) for r in self.rows]
-        for (_, r, c), v in answers.items():
-            rows[r - 1] += [""] * (c - len(rows[r - 1]))
-            rows[r - 1][c - 1] = ("'" + v) if re.match(r"[=+@]|-\D", v) else v
+        for (_, r, first), x in answers.items():
+            for c, v in (marked(self.sheets[0], r, first, x) or {first: x}).items():
+                rows[r - 1] += [""] * (c - len(rows[r - 1]))
+                rows[r - 1][c - 1] = ("'" + v) if re.match(r"[=+@]|-\D", v) else v
         o = io.StringIO(newline="")
         csv.writer(o, **self.d).writerows(rows)
         return o.getvalue().encode(self.enc if self.enc != "cp1252" else "utf-8-sig")
 
 
+KINDS = {"csv": Csv, "tsv": Csv, "xlsx": Excel, "xlsm": Excel, "xltx": Excel, "docx": Word, "docm": Word, "dotx": Word}
+
+
 def read(path):
+    ext = path.lower().rpartition(".")[2]
     with open(path, "rb") as f:
         data = f.read(LIMIT + 1)
     if len(data) > LIMIT:
         raise Bad("too big to open safely")
-    ext = path.lower().rpartition(".")[2]
-    if ext in ("csv", "tsv"):
-        return Csv(data)
-    if ext in ("xlsx", "xlsm", "xltx"):
-        return Excel(data)
-    if ext in ("docx", "docm", "dotx"):
-        return Word(data)
-    if ext in ("xls", "doc"):
-        raise Bad(f"save this .{ext} file as .{ext}x first")
-    return None
+    if ext in ("xls", "doc", "xlsb", "ods", "odt", "rtf", "numbers", "pages"):
+        raise Bad(f"this is a .{ext} file. Open it and save it as {'.xlsx' if ext in ('xls', 'xlsb', 'ods', 'numbers') else '.docx'} first")
+    if ext not in KINDS:
+        return None
+    if not data.strip():
+        raise Bad("the file is empty")
+    try:
+        return KINDS[ext](data)
+    except Bad:
+        raise
+    except (ValueError, LookupError, TypeError, AttributeError, StopIteration, OverflowError, RecursionError, MemoryError, csv.Error, zipfile.BadZipFile, zlib.error, NotImplementedError) as e:
+        raise Bad(f"this file is put together in a way that can't be read ({type(e).__name__}). Open it in {'Word' if KINDS[ext] is Word else 'Excel'}, save it again under a new name, and use that")
 
 
 def document(title, parts):

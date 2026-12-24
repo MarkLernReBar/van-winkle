@@ -24,4 +24,8 @@ description: >
 
 **Never say that again**: `V config never '["unlimited liability", "guarantee"]'`, with the whole list.
 
+**Take it elsewhere.** `V export-library --out library.xlsx` (or .csv, or .json) writes every answer with its topic, owner, source and dates, for another tool, a backup or a colleague without Claude. It names the customers answers were sent to.
+
+**More than one person.** The folder can sit in a shared drive. Two people on the same disk can work at once. A sync program can't always merge: if a command prints a NOTE about a second copy, run the `import` it gives. If the library won't open, `V repair` shows the damaged lines; show them to the user before `V repair --yes`.
+
 **Regular review.** Offer a monthly scheduled task: run `upkeep`, draft the messages, report only what needs someone. It must name the folder. Unattended, it changes nothing.
