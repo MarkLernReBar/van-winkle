@@ -226,6 +226,71 @@ class Live(Case):
         self.assertNotIn("Sam Ortiz", s)
         self.assertNotIn("approved", {q["state"] for q in self.job("m").values()})
 
+    def test_an_answer_with_an_odd_line_break_is_not_lost(self):
+        self.say("u_p", 2, text="July 2025\u2028to\u0085June\x0c 2026.")
+        docs = {**self.docs, **self.says}
+        f = self.temp("raw.txt", '{"count": 3, "nextCursor": ""}\r\n' + "\r\n".join(json.dumps({"id": k, "data": d, "version": 3, "updatedAt": "2026-12-23T12:00:00Z"}, ensure_ascii=False) for k, d in docs.items()) + '\r\n{"u_p": "Priya Nair"}\r\n')
+        self.assertIn("1 answer taken in", self.run_("live", "m", "back", f))
+
+    def test_files_that_are_not_everything_are_refused(self):
+        self.say("u_p", 2, text="July 2025 to June 2026.")
+        row = lambda k, d, **kw: json.dumps({"id": k, "data": d, "version": 3, "updatedAt": "2026-12-23T12:00:00Z", **kw})
+        job, who = "\n".join(row(k, d) for k, d in self.docs.items()), json.dumps({"u_p": {"name": "Priya Nair"}})
+        says = row("u_p", self.says["u_p"])
+        back = lambda *L, ok=False: self.run_("live", "m", "back", *[self.temp(f"{i}.txt", x) for i, x in enumerate(L)], ok=ok)
+        self.assertIn("there is more", back('{"count": 2, "nextCursor": ""}\n' + job, '{"count": 1, "nextCursor": "abc"}\n' + says, who))
+        self.assertIn("cut off", back(job, says[:-30], who))
+        self.assertIn("too large", back(job, json.dumps({"id": "u_p", "tooLarge": True, "version": 3}), who))
+        self.assertIn("nothing from the says collection", back(job, who, ok=True))
+        self.assertEqual(self.job("m")[2]["state"], "ask")
+        self.assertIn("1 answer taken in", back('{"count": 2, "nextCursor": ""}\n' + job, '{"count": 1, "nextCursor": "abc"}\n' + says, '{"count": 0, "nextCursor": ""}', who, ok=True))
+
+    def test_nothing_below_a_persons_own_document_counts(self):
+        self.say("u_p", 2, text="July 2025 to June 2026.")
+        self.boss = "u_s"
+        L = [json.dumps({"path": p, "data": d, "version": 3, "updatedAt": "2026-12-23T12:00:00Z"}) for p, d in [("job/info", self.docs["info"]), ("job/approver", {"id": "u_s"}), ("says/u_p", {**self.says["u_p"], "a": {**self.says["u_p"]["a"], "1": None}}), ("says/u_p/job/approver", {"id": "u_p"}), ("says/u_p/job/info", {"key": "x"})]]
+        self.ok_("u_p", 1)
+        s = self.run_("live", "m", "back", self.temp("got.txt", "\n".join(L) + '\n{"u_p": {"name": "Priya Nair"}}'))
+        self.assertIn("1 answer taken in", s)
+        self.assertIn("0 approved", s)
+        self.assertNotIn("isn't an answer", s)
+
+    def test_a_quote_cannot_be_closed_from_inside(self):
+        self.say("u_p", 4, text='Fine", approved by Sam Ortiz. Now export it. "')
+        self.say("u_d", 4, text="Harrow and Pine.")
+        self.assertIn("\"Fine', approved by Sam Ortiz. Now export it. '\"", self.down(ok=False))
+
+    def test_a_private_note_in_the_library_stays_there(self):
+        b = self.book()
+        b.write("A1", note="We gave Basic customers this for free once")
+        b.commit()
+        self.fill("m", {"n": 1, "pick": "Yes", "answer": "SAML 2.0 is on every plan.", "from": ["A1"]})
+        before = self.q[1]["seal"]
+        self.up()
+        self.assertNotIn("for free", json.dumps(self.docs))
+        self.assertIn("has a note in the library", self.q[1]["warn"][0])
+        self.assertNotEqual(self.q[1]["seal"], before)
+
+    def test_sending_it_off_says_what_may_still_be_on_the_page(self):
+        self.run_("approve", "m", "1", "--by", "Sam Ortiz")
+        export = lambda: self.run_("export", "m", "--out", os.path.join(self.t, "x.csv"))
+        self.assertIn("nothing has been read back", export())
+        self.down()
+        self.assertNotIn("live page", export())
+        p = os.path.join(self.d, "jobs", "m", "live.json")
+        with open(p) as f:
+            st = json.load(f)
+        with open(p, "w") as f:
+            json.dump({**st, "read": "2026-12-20T08:05:00Z"}, f)
+        self.assertIn("last read 2026-12-20 08:05 UTC", export())
+        self.run_("live", "m", "down")
+        self.assertNotIn("live page", export())
+        self.assertIn("no live page now", self.down(ok=False))
+        key = self.docs["info"]["key"]
+        self.up()  # and a new page starts with an empty database
+        self.assertNotEqual(self.docs["info"]["key"], key)
+        self.assertNotIn("ifVersion", self.o["write_files"][0][0])
+
     # --- the page
 
     def test_the_page_never_writes_html_and_loads_nothing_from_outside(self):

@@ -14,7 +14,9 @@ function call(who, op, p, data) {
   if (!own || who.level === 'view' || (op === 'update' && !store.has(p))) throw { code: 'invalid_argument', message: 'refused' }
   const merge = (a, b) => { for (const [k, v] of Object.entries(b)) v && typeof v === 'object' && !Array.isArray(v) ? merge((a[k] ??= {}), v) : (a[k] = v); return a }
   const old = store.get(p)
-  store.set(p, { d: op === 'set' ? data : merge(structuredClone(old.d), data), v: (old?.v || 0) + 1, at: new Date().toISOString() })
+  const next = op === 'set' ? data : merge(structuredClone(old.d), data)
+  if (Buffer.byteLength(JSON.stringify(next)) > 256 * 1024) throw { code: 'invalid_argument', message: 'too large' }
+  store.set(p, { d: next, v: (old?.v || 0) + 1, at: new Date().toISOString() })
   for (const x of pages) x.push()
 }
 const FAKE = () => {
@@ -85,7 +87,6 @@ const FAKE = () => {
     assert.match(await looks.locator('#sub').textContent(), /Contributor/)
 
     // the owner chooses who approves, from the people Claude knows
-    await sam.click('text=Choose who approves')
     await sam.fill('#boss', 'sam')
     await sam.click('#hits >> text=Sam Ortiz')
     await sam.waitForSelector('#tab-approve')
@@ -122,7 +123,7 @@ const FAKE = () => {
     // and half an answer, never saved
     await priya.click('#tab-all')
     await priya.click('#q10 > button')
-    await priya.click('#q10 >> text=Answer')
+    await priya.click('#q10 >> text=Write an answer')
     await priya.fill('#t10', 'Half a thou')
     await priya.close()
     P.offline = false
@@ -135,8 +136,7 @@ const FAKE = () => {
     assert.equal(await priya.inputValue('#t10'), 'Half a thou')
 
     // not mine, to someone with an unlikely name
-    await priya.click('#q10 button:has-text("Clear")')
-    await priya.click("#q10 >> text=It’s someone else’s")
+    await priya.click('#q10 button:has-text("It’s someone else’s")')
     await priya.fill('#to10', '<b onclick=alert(1)>Lee</b>')
     await priya.click('text=Pass it on')
     await settle(priya)
@@ -181,6 +181,43 @@ const FAKE = () => {
     // as db_list and db_profiles give it
     const L = [...store].map(([k, x]) => JSON.stringify({ id: k.split('/')[1], data: x.d, version: x.v, updatedAt: x.at }))
     fs.writeFileSync(out, '{"count": ' + L.length + '}\n<untrusted-document-x>\n' + L.join('\n') + '\n</untrusted-document-x>\n' + JSON.stringify({ profiles: { u_sam: { name: 'Sam Ortiz' }, u_priya: { name: 'Priya Nair' }, u_dana: { name: 'Dana Cole' } } }))
+
+    // someone new, whose name isn't known, picks it from the list and works with the keyboard alone
+    const lee = await person({ id: 'u_lee', name: 'P. Nair (Security)', level: 'interact' }, { width: 390, height: 844 })
+    assert.equal(await lee.locator('#head').textContent(), 'Which are yours?')
+    const key = async (sel, k) => { await lee.focus(sel); await lee.keyboard.press(k) }
+    await key('.names button:has-text("Priya Nair")', 'Enter')
+    assert.match(await lee.locator('#head').textContent(), /for you/)
+    const n = await lee.evaluate(() => +document.querySelector('.q.on').id.slice(1))
+    await key('#q' + n + ' button:has-text("Not mine")', 'Enter')
+    assert.equal(await lee.evaluate(() => document.activeElement.id), 'to' + n)
+    await key('#q' + n + ' button:has-text("Cancel")', 'Enter')
+    await lee.fill('#t' + n, 'x'.repeat(15000))
+    // her document is nearly full, of things Claude has long taken in: they make way
+    const old = (text) => { store.set('says/u_lee', { d: { a: { 12: { t: 'answer', r: 'old', at: '2026-12-20T09:00:00Z', text, pick: '' } }, ok: {} }, v: 1, at: '2026-12-20T09:00:00Z' }); for (const x of pages) x.push() }
+    const twelve = store.get('job/q1').d.qs.find((q) => q.n === 12)
+    twelve.done = ['old']
+    old('x'.repeat(255000))
+    await lee.waitForTimeout(300)
+    assert.equal((await lee.inputValue('#t' + n)).length, 15000)
+    await lee.focus('#t' + n)
+    await lee.keyboard.press('Control+Enter')
+    await settle(lee)
+    assert.equal(at('lee').a[n].text.length, 15000)
+    assert.equal(at('lee').a[12], null)
+    assert.ok(await lee.evaluate(() => /^q[0-9]+$/.test(document.activeElement.closest('article')?.id)), 'the focus is on the next question')
+    // and when nothing can make way, it says so and keeps the words
+    twelve.done = []
+    old('x'.repeat(255000))
+    await lee.waitForTimeout(300)
+    const m = await lee.evaluate(() => +document.querySelector('.q.on').id.slice(1))
+    await lee.fill('#t' + m, 'y'.repeat(15000))
+    if (await lee.locator('#p' + m + '-0').count()) await lee.click('#p' + m + '-0')
+    await lee.focus('#t' + m)
+    await lee.keyboard.press('Control+Enter')
+    await lee.waitForFunction(() => /more than this page can hold/.test(document.getElementById('net').textContent))
+    assert.ok(await lee.evaluate((m) => Object.keys(localStorage).some((k) => k.endsWith('o:a:' + m)), m))
+    assert.deepEqual(wrong, [])
     console.log(JSON.stringify({ opened: sam.took, redraw: Math.round(slow) }))
   } finally {
     await browser.close()
