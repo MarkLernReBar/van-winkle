@@ -14,7 +14,7 @@ MEETS = ("yes", "partly", "no", "unknown")
 
 # --- reading an RFP: blocks of text, each with its place ---
 
-LI = re.compile(r"^(?:[-•·●▪◦*○■□➢✓–]|\(?[a-zA-Z][.)]|\(?\d{1,2}[.)]|\(?[ivxIVX]{1,5}[.)]{1,2})\s+(?=\S)")
+LI = re.compile(r"^(?:[-•·●▪◦*○■□☐☑➢✓–]|[A-Z]{1,4}[ -]?\d{1,3}(?=\s+[A-Z])|\(?[a-zA-Z][.)]|\(?\d{1,2}[.)]|\(?[ivxIVX]{1,5}[.)]{1,2})\s+(?=\S)")
 MODAL = re.compile(r"\b(shall|must|will|should|may|is|are|has|have|can)\b", re.I)
 NUMBERED = re.compile(r"^(?:(section|sec|article|part|appendix|attachment|exhibit|schedule|annex|chapter|volume|tab|form)\b\.?\s*)?((?:[A-Z]{1,3}[-.])?\d{1,3}(?:\.\d{1,3})*|[A-Z](?:\.\d{1,3})*|[IVXL]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:[.):]+|(?=\s|$))\s*[-–—:]*\s*(.*)$", re.I)
 OWN = re.compile(r"^((?:[A-Z]{1,3}[-.])?\d{1,3}(?:\.\d{1,3})+)[.)]?\s")
@@ -47,9 +47,18 @@ def heading(t):
         if m[1] and not caps and (m[3][:1].islower() or n > 12 or re.search(r"\b(shall|must|will|should|is|are)\b", m[3])):
             return None
         return (1 + m[2].count(".") - m[2].endswith(".0") if not (m[1] or "").lower().startswith(("app", "att", "exh", "sch")) else 1), m[2], m[3] or t
-    if caps and n <= 12 and not re.search(r"[|_$]|\d{4,}", t) and not LI.match(t):
+    if caps and n <= 12 and not re.search(r"[|_$]|\d{4,}", t) and not LI.match(t) and not re.search(DATE, t, re.I):
         return 9, "", t
     return None
+
+
+def alone(lines, k):
+    """"2. Minimum Qualifications" after a blank line and with text below it: a heading, and not one of a list."""
+    title = lambda t: re.fullmatch(r"(\d{1,2})(?:\.\s*|\s+(?=\S+ \S))([A-Z][^.:;,?!|]*[^\s\d])", t or "")
+    m, near = title(tidy(lines[k][2])), next((l for _, _, l in lines[k + 1:] if l and l.strip()), "")
+    before = next((l for _, _, l in reversed(lines[max(0, k - 9):k]) if l and l.strip()), "")
+    if m and len(m[2].split()) < 9 and not title(tidy(before)) and k + 1 < len(lines) and (not (lines[k + 1][2] or "").strip() or re.match(r"[A-Z]", near.strip()) and not 1 < len(near.split()) < 9) and not title(tidy(near)) and all(w[0].isupper() or w in "a an and by for from in of on or the to with".split() for w in re.findall(r"[^\W\d_][\w'’-]*", m[2])):
+        return 1, m[1], m[2]
 
 
 def from_text(raw, md):
@@ -71,16 +80,22 @@ def from_text(raw, md):
         if re.fullmatch(r"\s{20,}\d{1,3}\s*", l):  # a page number alone at the foot
             lines.append((n, page, None))
             continue
-        m = re.fullmatch(r"\W*(?:page|pg\.?)\s*\|?\s*(\d+)(?:\s*(?:of|/)\s*\d+)?\W*", l.strip(), re.I)
+        m = re.fullmatch(r"\W*(?:page|pg\.?)\s*\|?\s*(\d+)(?:\s*(?:of|/)\s*\d+)?\W*", l.strip(), re.I) or re.fullmatch(r"(\d+)\s*\|\s*p\s?a\s?g\s?e", l.strip(), re.I)
         if m:
-            page = int(m[1]) if re.match(r"\W*[-=<\[]{2}", l.strip()) or not page else page
+            page = int(m[1]) if re.match(r"\[|\W*[-=<\[]{2}", l.strip()) or not page else page
             lines.append((n, page, None))  # not a paragraph's end, only a page's
             continue
         lines.append((n, page, l.rstrip()))
-    pages = len({p for _, p, _ in lines})
-    if pages > 3:
-        many = collections.Counter(re.sub(r"\d+", "#", tidy(l)) for _, _, l in lines if l and l.strip())
-        lines = [(n, p, None if l and l.strip() and many[re.sub(r"\d+", "#", tidy(l))] >= max(4, pages / 2) else l) for n, p, l in lines]
+    pages = {}
+    for k, (_, p, l) in enumerate(lines):
+        if l and l.strip():
+            pages.setdefault(p, []).append(k)
+    if len(pages) > 3:  # what stands at the top or the foot of half the pages is no part of the text
+        same = lambda k: re.sub(r"\d+", "#", tidy(lines[k][2]))
+        edge = [k for K in pages.values() for k in set(K[:4] + K[-4:]) if re.search(r"[^\W\d_]{3}", lines[k][2])]
+        many = collections.Counter(t for _, t in {(lines[k][1], same(k)) for k in edge})
+        for k in [k for k in edge if many[same(k)] >= max(4, len(pages) / 2)]:
+            lines[k] = (*lines[k][:2], None)
     out, cur = [], None
     gap = turned = False
     width = sorted(len(l) for _, _, l in lines if l and l.strip())
@@ -110,14 +125,14 @@ def from_text(raw, md):
             out.append({"t": tidy(m[2]), "h": len(m[1]), "num": h[1] if h else "", "title": h[2] if h else tidy(m[2]), "at": f"line {n}", "page": p})
             cur, gap, turned = None, False, False
             continue
-        if md and "|" in l:
+        if "|" in l and (md or re.search(r"\S\s+\|\s+\S", l)):
             cells = [c.strip() for c in t.strip("| ").split("|")]
             first = not (cur and cur.get("cells"))
             cur = add(n, p, " | ".join(c for c in cells if c), cells=cells, head=cells if first else cur["head"])
             gap = turned = False
             continue
         s, tab = LI.match(t), not md and len(re.findall(r"\S\s{4,}(?=\S)", l)) > 1
-        h = None if md else heading(t)
+        h = None if md else heading(t) or (gap or not out) and alone(lines, k)
         if h and cur and not gap and not turned and not re.search(r"[.:;?!]$", cur["t"]) and len(cur["t"]) > width * .6 and not re.match(r"(sec|art|app|att|exh)", t, re.I) and h[0] == 9:
             h = None  # the middle of a sentence that happens to be in capitals
         if h:
@@ -162,6 +177,9 @@ class Numbers:
             for s in files.tree(f.part("word/styles.xml")).all("style"):
                 i = next((v for x, v in s.at.items() if x.endswith(":styleId")), "")
                 self.styles[i] = (get(s, "name") or "").lower(), get(s, "basedOn"), s.kid("pPr")
+
+    def style(self, p):
+        return self.styles.get(self.get(p.kid("pPr"), "pStyle") if p.kid("pPr") is not None else None, ("",))[0]
 
     def look(self, p):
         """(heading level or 0, number, is it in a list) of a paragraph"""
@@ -210,7 +228,7 @@ class Numbers:
 
 def from_word(f):
     num, out = Numbers(f), []
-    count = {"p": 0, "t": 0}
+    count, toc = {"p": 0, "t": 0}, [False]
 
     def para(p, at, inside=False):
         count["p"] += not inside
@@ -226,10 +244,14 @@ def from_word(f):
                         out.append({"t": tidy(f._text(q)), "at": f"text box by paragraph {count['p']}", "page": 0})
         if not t:
             return
+        raw = "".join("\t" if x.tag == "tab" else x.text for x in p.all("t", "tab") if x.up.tag != "tabs")
+        toc[0] = bool(re.fullmatch(r"(table of )?contents:?", t, re.I)) or toc[0] and bool(re.search(r"\t\s*\d{1,3}\s*$", raw))
+        if toc[0] or num.style(p).startswith("toc ") and re.search(r"\d$", t):
+            return
         at = at or f"paragraph {count['p']}"
         full = f"{n} {t}" if n and re.search(r"\w", n) else t
         h = heading(full)
-        bold = not h and len(t.split()) <= 10 and not re.search(r"[.;,:]$", t) and all(r.kid("rPr") is not None and r.kid("rPr").kid("b") is not None and "0" not in r.kid("rPr").kid("b").at.values() for r in p.all("r") if tidy("".join(x.text for x in r.all("t"))))
+        bold = not h and len(t.split()) <= 10 and not re.search(r"[.;,:]$|\b(?:shall|must|will|should|required to)\b|" + DATE, t, re.I) and all(r.kid("rPr") is not None and r.kid("rPr").kid("b") is not None and "0" not in r.kid("rPr").kid("b").at.values() for r in p.all("r") if tidy("".join(x.text for x in r.all("t"))))
         if not inside and (depth and len(t.split()) <= 25 or h or bold and not li):
             m = re.match(r"\W*([\w.\-]*\d[\w.\-]*|[A-Z])[.)]?$", n) if n else None
             out.append({"t": full, "h": depth or (h[0] if h else 9), "num": m[1].rstrip(".") if m else h[1] if h else "", "title": t if m else h[2] if h else t, "at": at, "page": 0, "soft": not depth and (not h or h[0] == 9)})
@@ -307,9 +329,14 @@ def blocks(path):
         return out
     with open(path, "rb") as h:
         raw = h.read(files.LIMIT)
-    if raw[:5] == b"%PDF-" or b"\0" in raw[:4000]:
+    wide = raw[:2] in (b"\xff\xfe", b"\xfe\xff")
+    if raw[:5] == b"%PDF-" or b"\0" in raw[:4000] and not wide:
         raise Bad(f"{os.path.basename(path)} isn't text. For a PDF, save its words to a .txt file, exactly as they are and all of them, with a line like --- PAGE 12 --- where each page starts, and give that")
-    return from_text(raw.decode("utf-8-sig", "replace"), ext in ("md", "markdown"))
+    try:
+        text = raw.decode("utf-16" if wide else "utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1252", "replace")
+    return from_text(text, ext in ("md", "markdown"))
 
 
 def places(L):
@@ -335,24 +362,28 @@ def places(L):
 # --- finding what it asks for ---
 
 ACTOR = r"(?:sub-?contractor|contractor|consultant|vendor|supplier|offeror|proposer|proponent|bidder|respondent|tenderer|applicant|provider|awardee|undersigned|you|firm)"
-STRONG = re.compile(r"\b(shall|must|mandatory|require[ds]?|provided that|within \w+ (?:\(\d+\) )?(?:business |calendar |working )?(?:hours?|days?|weeks?|months?)|prior (?:written )?(?:approval|consent)|declares?|undertakes?|requirement is|prerequisite|obligat\w+|non-?responsive|non-?responsiveness|disqualif\w+|prohibited|minimum|at least|no later than|not later than|failure (?:to|of the)|fail(?:s|ed)? to|(?:is|are) (?:solely |fully |wholly )?responsible for|responsibility (?:of|to)|agrees?\b|warrants?|certif(?:y|ies)|expected that|is to\b|are to\b|has to|have to|holds? (?:an? )?(?:valid|current|active)|needs? to|expected to|may not|may (?:[\w-]+ ){0,6}only|can ?not|only one|not be (?:accepted|entertained|considered|opened|allowed|permitted|paid|reimbursed|made)|not (?:allowed|permitted|acceptable|accepted)|no [\w\s-]{3,70} (?:may|will|shall) be|will be (?:rejected|returned|considered|deemed|disqualified|excluded|eliminated)|liable|included in the page limit|completed,? (?:and )?(?:attached|signed)|attached and signed|nor may|may be made only|no more than|not (?:to )?exceed|up to a maximum|(?:earnest money|bid (?:bond|security|deposit)|performance bond)\b.{0,30}\d|maximum)\b", re.I)
+STRONG = re.compile(r"\b(shall|must|mandatory|require[ds]?|provided that|within \w+ (?:\(\d+\) )?(?:business |calendar |working )?(?:hours?|days?|weeks?|months?)|prior (?:written )?(?:approval|consent)|declares?|undertakes?|requirement is|prerequisite|obligat\w+|non-?responsive|non-?responsiveness|disqualif\w+|prohibited|minimum|at least|no later than|not later than|failure (?:to|of the)|fail(?:s|ed)? to|(?:is|are) (?:solely |fully |wholly )?responsible for|responsibility (?:of|to)|agrees?\b|warrants?|certif(?:y|ies)|expected that|is to\b|are to\b|has to|have to|holds? (?:an? )?(?:valid|current|active)|needs? to|expected to|may not|may (?:[\w-]+ ){0,6}only|can ?not|only one|not be (?:accepted|entertained|considered|opened|allowed|permitted|paid|reimbursed|made)|not (?:an? )?(?:allowed|permitted|acceptable|accepted)|(?:may|will|shall|can) (?:not (?:consider|accept|open|pay|reimburse|evaluate)|(?:reject|disqualify|eliminate))|(?:cause|grounds) for|result in (?:\w+ ){0,4}(?:reject|disqualif|eliminat|terminat)\w+|(?:valid|firm|open) for (?:\w+ )?\(?\d+|(?:proposal|bid|response|submission|tender|package)s? (?:contains?|includes?|consists? of|comprises?)|constitutes? (?:\w+ )?(?:acknowledg|accept|agree|consent)\w*|bears? the risk|subject to public disclosure|necessary (?:for|to|that)|(?:not |in)eligible|set[ -]aside for|no [\w\s-]{3,70} (?:may|will|shall) be|will be (?:rejected|returned|considered|deemed|disqualified|excluded|eliminated)|liable|included in the page limit|completed,? (?:and )?(?:attached|signed)|attached and signed|nor may|may be made only|no more than|not (?:to )?exceed|up to a maximum|(?:earnest money|bid (?:bond|security|deposit)|performance bond)\b.{0,30}\d|maximum)\b", re.I)
 WILL = re.compile(r"\b(will|would)\b", re.I)
 TOLD = re.compile(r"\b(?:proposals?|bids?|offers?|proponents?|offerors?|proposers?|bidders?|vendors?|respondents?|presentations?|discussions?|evaluations?|negotiations?|conference|meeting|contracts?|awards?|addend\w+|amendments?|scores?|points|project|expansion|configuration|information)\b[^,;]{0,60}?\b(?:will|would) (?:not )?(?:then )?(?:also )?(?:be (?:evaluated|notified|reviewed|opened|advised|invited|scored|awarded|held|posted|made|issued|based|publicly|given|ranked|informed|available|determined)|become|result|take place|consist|continue)\b", re.I)
-SOFT = re.compile(r"\b(should|encouraged|preferred|preferably|desir(?:ed|able)|recommended|requested|please|asked to|invited to|discouraged|limited to|intend(?:s|ing)? to)\b", re.I)
-DO = re.compile(r"^\W*(?:\(?\w{1,4}[.)]\s+|\d+(?:\.\d+)+\s+)*(?:succinctly |briefly |clearly |also |then |either |please |kindly |(?:if|for|in|at|with|after|before|on|under|to|as|where|when|upon)\b[^,]{0,60}, )*(submit|give|review|make|propose|note|detail|provide|include|describe|discuss|explain|identify|attach|complete|list|state|sign|return|indicate|demonstrate|detail|outline|confirm|furnish|supply|summari[sz]e|deliver|enclose|label|mark|address|email|mail|use|limit|number|maintain|ensure|perform|install|support|train|notify|comply|obtain)\b(?!\s+(?:is|are|was|will|may|by|of|and submittal|proposal\b))", re.I)
+SOFT = re.compile(r"\b(should|encouraged|preferred|preferably|desir(?:ed|able)|recommend(?:ed|s)|requested|please|asked to|invited to|discouraged|limited to|intend(?:s|ing)? to)\b", re.I)
+DO = re.compile(r"^\W*(?:\(?\w{1,4}[.)]\s+|\d+(?:\.\d+)+\s+)*(?:succinctly |briefly |clearly |also |then |either |please |kindly |do |(?:if|for|in|at|with|after|before|on|under|to|as|where|when|upon)\b[^,]{0,60}, )*(submit|give|review|make|propose|note|detail|provide|include|describe|discuss|explain|identify|attach|complete|list|state|sign|return|indicate|demonstrate|detail|outline|confirm|furnish|supply|summari[sz]e|deliver|enclose|label|mark|address|email|mail|use|limit|number|maintain|ensure|perform|install|support|train|notify|comply|obtain)\b(?!\s+(?:is|are|was|will|may|by|of|and submittal|proposal\b))", re.I)
+NEVER = re.compile(r"^\W*(?:\(?\w{1,4}[.)]\s+)?(?:(?:if|for|in|when)\b[^,]{0,60}, )?(?:please )?(?:do not|don['’]t|never)\b", re.I)
+TELL = re.compile(r"^\W*(?:\(?\w{1,4}[.)]\s+)?(?:please |briefly |clearly )?(?:describe|discuss|explain|identify|list|state|indicate|outline|summari[sz]e|enter|mark|check|name|address)\b[^|]*$", re.I)
 DATE = r"(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2}(?:st|nd|rd|th)?\b(?:,?\s*\d{4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)\b(?:,?\s*\d{4})?|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{4}-\d\d-\d\d)"
-WHEN = re.compile(r"\b(deadline|due|closing|close[sd]?|receipt|received|questions?|inquir\w+|clarification|submi\w+|conference|site visit|briefing|walk-?through|tour|meeting|rsvp|addend\w+|intent to (?:bid|propose|respond)|interviews?|presentations?|demonstrations?)\b", re.I)
-POINTS = re.compile(r"(?<![\w.,$])(\d{1,4}(?:\.\d+)?)\s*(points?\b|pts\b\.?|%|percent\b)", re.I)
+WHEN = re.compile(r"\b(deadline|due|closing|close[sd]?|receipt|received|questions?|inquir\w+|clarification|submi\w+|conference|site visit|briefing|walk-?through|tour|meeting|rsvp|addend\w+|intent to (?:bid|propose|respond)|go(?:es|ing)?[ -]live|interviews?|presentations?|demonstrations?)\b", re.I)
+POINTS = re.compile(r"(?<![\w.,$])(\d{1,4}(?:\.\d+)?)\s*(?:(?:additional|extra|bonus|possible|maximum|total) )?(points?\b|pts\b\.?|%|percent\b)", re.I)
 WORTH = re.compile(r"\||\b(worth|max(?:imum)?|possible|total|up to|assigned|allocated|allotted|weight\w*|each|minimum|threshold|available)\b|^\W*\w[^.]{2,80}[(:–-]+\s*\d{1,4}\s*(?:points|pts|%)|\(\d{1,4}\s*(?:points|pts|%)", re.I)
 EVAL = re.compile(r"\b(evaluat\w*|criteria|criterion|scor(?:e|ing)|points|weight\w*|selection)\b", re.I)
-ASKING = re.compile(r"\b(requirements?|specifications?|scope|qualifications?|deliverables?|submittals?|checklist|mandatory|format|contents?|instructions?|duties|responsibilit\w+|obligations?|insurance|service levels?|forms?|minimum|tasks?)\b", re.I)
+ASKING = re.compile(r"\b(require(?:d|ments?)|specifications?|scope|qualifications?|deliverables?|submittals?|checklist|mandatory|format|contents?|instructions?|duties|responsibilit\w+|obligations?|insurance|service levels?|forms?|minimum|tasks?)\b", re.I)
 HAND = re.compile(r"\b(submi(?:t|ts|tted|ssion)|sealed|cop(?:y|ies)|envelopes?|page limit|pages?|font|margins?|pdf|format|signed|signature|e-?mail(?:ed)?|upload\w*|portal|deadline|late|due|postmark\w*|fax\w*|proposals? (?:must|shall|should|will|may)|bids? (?:must|shall)|in (?:the|its|their|your) (?:proposal|response|bid)|with (?:the|its|their|your) (?:proposal|response|bid)|questions?|complete and return|letters? of|resum\w+|cost proposal|cover letter|amendments? to|withdraw\w*)\b", re.I)
 GATE = re.compile(r"\b(minimum (?:\w+ )?(?:qualif\w+|experience|requirements?)|non-?responsive|disqualif\w+|(?:be|is|are) (?:rejected|eliminated)|pass/?\s*fail|mandatory|to be eligible|debar\w+|suspended|(?:must|shall) (?:have|hold|possess|be (?:licen[sc]ed|registered|certified|authori[sz]ed))|years of|bid bond|bonding|not be considered)\b", re.I)
-LAW = re.compile(r"\b(indemnif\w+|hold harmless|insurance|insurer|liabilit\w+|liable|terminat\w+|breach|default|governing|laws?|warrant\w*|assign\w*|confidential\w*|audit\w*|invoic\w+|payments?|taxes|discriminat\w+|intellectual property|ownership|dispute\w*|claims?|lobbying|drug|statut\w+|regulations|appropriat\w+|certifies|convicted)\b", re.I)
+QUAL = re.compile(r"\b(?:minimum|mandatory|eligib\w+)\b.{0,20}\b(?:qualif\w+|criteri\w+)|\bpass/?\s*(?:or )?fail\b|\beligibility\b", re.I)
+LAW = re.compile(r"\b(indemnif\w+|hold harmless|insurance|insurer|liabilit\w+|liable|terminat\w+|breach|default|governing|laws?|warrant\w*|assign(?:ment)?s? (?:the|this|its|any|of|or)|be assigned|confidential\w*|audit\w*|invoic\w+|payments?|taxes|discriminat\w+|intellectual property|ownership|dispute\w*|claims?|lobbying|drug|statut\w+|regulations|appropriat\w+|certifies|convicted)\b", re.I)
 TERMS = re.compile(r"\b(terms|conditions|contract|agreement|provisions|insurance|indemn\w+|legal|article|clauses?|federal|certification)\b", re.I)
 BUYERS = r"county|city|state|town|township|village|borough|authority|agency|department|district|university|college|board|commission|council|ministry|government|owner|purchaser|buyer|client|court|school|hospital|port|airport|office|bureau|division|administrator|president|secretary|commissioner|we"
+PEOPLE = r"staff|personnel|employees?|officers?|managers?|directors?|administrators?|representatives?|officials?|committee|panel|board|council|team|department|office|division|commission|counsel|attorney|clerk|engineers?|coordinators?|designee|evaluators?|leads?|liaison"
 CLERK = r"(?:procurement|contracting|purchasing|buying) (?:officer|agent|manager|office|division|department)s?|(?:chief )?procurement (?:officer|official)|(?:evaluation|selection|review) (?:committee|panel|team|board)|evaluators?|project director"
-BITES = re.compile(r"\b(reject\w*|disqualif\w*|not (?:accept|consider|open|allow|permit|pay|reimburse)\w*|terminat\w*|withh[eo]ld\w*|deduct\w*|requir\w*|expects?|assess\w*|subject to|suspend\w*|be (?:submitted|named|notified|given|provided|indemnified|entitled|held|informed|reimbursed)|have (?:full |free |unlimited )?(?:access|the right|title)|own|receive)\b", re.I)
+BITES = re.compile(r"\b(reject\w*|disqualif\w*|not (?:accept|consider|open|allow|permit|pay|reimburse)\w*|terminat\w*|withh[eo]ld\w*|deduct\w*|requir\w*|expects?|assess\w*|subject to|suspend\w*|refus\w*|be (?:submitted|named|notified|given|provided|indemnified|entitled|held|informed|reimbursed|able|trained|granted|allowed|permitted|credited|sent)|have (?:full |free |unlimited )?(?:access|the right|title)|own|receive)\b", re.I)
 
 
 DEFINED = re.compile(r"\W*[\"“][^\"”]{1,60}[\"”].{0,90}?\b(?:means?|refers? to|is the|have (?:the )?(?:equivalent |same )?meanings?)\b", re.I)
@@ -370,7 +401,7 @@ def split(t):
         if w and (re.fullmatch(r"(?:sec|no|nos|art|inc|corp|co|ltd|mr|mrs|ms|dr|st|ave|vs|e\.g|i\.e|cf|approx|dept|est|fig|ref|para|pp?|vol|jan|feb|mar|apr|aug|sept?|oct|nov|dec|pub|u\.s|[A-Z])", w[1], re.I) and not (w[1].lower() in ("no", "co", "est", "dept", "ref", "vol", "inc", "corp", "ltd") and len(before.split()) > 3 and re.search(r"[a-z]\.$", before) and t[m.end():m.end() + 1].isupper() and w[1].islower() and w[1].lower() != "no")
                   or re.fullmatch(r"[ap]\.m", w[1], re.I) and re.match(r"(?:Pacific|Eastern|Central|Mountain|Atlantic|Alaska|Hawaii|Local|[ECMPA][SDP]?T\b|\()", t[m.end():])):
             continue
-        if not re.search(r"\w{2}", before) or re.fullmatch(r"\W*\w\W*", t[m.end():]):  # the M or D that ends a table's row
+        if re.match(r"(?:Stat|Code|Rev|Ann|Admin)\.", t[m.end():]) or not re.search(r"\w{2}", before) or re.fullmatch(r"\W*\w\W*", t[m.end():]):  # the M or D that ends a table's row
             continue
         out.append(t[last:m.end()].strip())
         last = m.end()
@@ -379,12 +410,13 @@ def split(t):
 
 def buyer(names):
     L = [re.escape(n.lower()) for n in names if n] + [BUYERS, CLERK]
-    return re.compile(r"^\W*(?:\(?\w{1,4}[.)]\s+)?(?:(?:[^,]{0,90}, )?(?:the|each|every|any|this|all)\s+|[^,]{0,90}, )?(?:(?:[\w&.]+ ){0,4}?)?(?:" + "|".join(L) + r")(?:['’]s?)?(?:\s+(?:of|and|or)\s+(?!its\b)[\w ]{1,40}?)?(?:\s+(?!and\b|or\b|laws?\b|statutes?\b|regulations?\b|codes?\b)[\w-]+){0,3}?\s+(?:shall|must|will|(?:is|are) (?:not )?(?:responsible|required|obligated|under|liable|bound)|agrees|reserves|may|requires|retains)\b", re.I)
+    return re.compile(r"^\W*(?:\(?\w{1,4}[.)]\s+)?(?:(?:[^,]{0,90}, )?(?:the|each|every|any|this|all)\s+|[^,]{0,90}, )?(?:(?:[\w&.]+ ){0,4}?)?(?:" + "|".join(L) + r")(?:['’]s?)?(?:\s+(?:of|and|or)\s+(?!its\b)[\w ]{1,40}?)?(?:(?:\s+[\w-]+){0,2}?\s+(?:" + PEOPLE + r"))?(?:\s+(?:also|hereby|then|further|therefore|reasonably|initially|first))?\s+(?:shall|must|will|(?:is|are) (?:not )?(?:responsible|required|obligated|under|liable|bound)|agrees|reserves|may|requires|retains)\b", re.I)
 
 
 def theirs(s, who):
     """A duty of the buyer's own: "The County shall". One that bites us ("The County shall reject") is not."""
-    if not who.match(s):
+    w = who.match(s)
+    if not w or re.search(r"\b(?:shall|must|should)\b", w[0].rpartition(",")[0], re.I) or re.search(r"\b(?:by|responsib\w+ (?:of|to|for)) (?:the |each |any )?" + ACTOR + r"s?\b", s, re.I):
         return False
     m = re.search(r"\b(shall|must|will|is|are|agrees|has|reserves|may|requires|retains)\b", s, re.I)
     if re.search(r"\b" + ACTOR + r"s?\b", s[:m.start()], re.I) or re.search(r"\b" + ACTOR + r"s?\b[^,;]{0,40}\b(shall|must|agrees|is required|are required|(?:sole )?responsibility)\b", s[m.end():], re.I):
@@ -401,7 +433,7 @@ def pull(s, over):
         return True, not soft
     if SOFT.search(s):
         return True, bool(re.search(r"\bplease\b|limited to", s, re.I))
-    if DO.match(s) and not s.endswith("?") and len(s.split()) > 3:
+    if (DO.match(s) or NEVER.match(s)) and not s.endswith("?") and len(s.split()) > 3:
         return True, True
     if re.search(DATE, s, re.I) and WHEN.search(s) or POINTS.search(s) and WORTH.search(s) and EVAL.search(s + " " + over) and not re.search(r"\bexample\b", s, re.I):
         return True, True
@@ -415,7 +447,9 @@ def kind(s, over, cols=""):
         return "score"
     ours = re.search(r"\b(proposals?|offer\w*|bids?|bidders?|quotations?|respon\w+|submissions?|propos\w+|rfp)\b", s + " " + over, re.I)
     law, hand = TERMS.search(over) and not re.search(r"proposal|submi|instruction", over, re.I), ours and HAND.search(s)
-    if GATE.search(s) and not law and not re.search(r"late|deadline", s, re.I):
+    if TELL.match(s) and not re.search(r"scope|require", over, re.I):
+        return "submit"
+    if (GATE.search(s) or QUAL.search(over.rpartition(" / ")[2]) and not re.search(DATE, s, re.I)) and not law and not re.search(r"late|deadline", s, re.I):
         return "gate"
     if hand and not law or re.search(DATE, s, re.I) and WHEN.search(s) or re.search(r"\bdisqualif|deadline\b", s, re.I):
         return "submit"
@@ -423,6 +457,11 @@ def kind(s, over, cols=""):
 
 
 LISTS = re.compile(r"\b(?:shall|must|should|will|to) (?:\w+ )?(?:contain|include|consist|comprise|submit|attach|enclose|provide|furnish)\b", re.I)
+
+
+CODED = re.compile(r"[A-Z]{2,4}[ -]?\d{1,3}\s+[A-Z]")  # "SR 6 Proof of insurance": what has a mark of its own is asked for
+BELOW = re.compile(r"\b(?:shall|must|should|required)\b.*\b(?:listed|identified|described|named|set out|set forth|shown|specified) below\b", re.I)
+JUDGED = re.compile(r"\b(?:evaluat|scor|judg|assess|rank)\w+ (?:\w+ ){0,3}(?:on|by|against|using|according to|criteria)\b", re.I)
 
 
 def hunt(L, names):
@@ -447,7 +486,7 @@ def hunt(L, names):
         if b.get("h"):
             if POINTS.search(b["t"]) and EVAL.search(b["over"]) or re.search(r"\bpoints\b.*\d{2}", b["t"], re.I):
                 add(b, b["t"], mine=True)
-            elif len(b["t"].split()) > 6 and re.search(r"\b(shall|must)\b", b["t"]) or re.search(r"\b(attached|completed) and signed\b", b["t"], re.I):
+            elif len(b["t"].split()) > 6 and re.search(r"\b(shall|must)\b", b["t"]) or re.search(r"\b(attached|completed) and signed\b", b["t"], re.I) or re.search(DATE, b["t"], re.I) and WHEN.search(b["t"]):
                 add(b, b["t"])
             continue
         if b.get("cells"):
@@ -463,9 +502,12 @@ def hunt(L, names):
                 add(b, b["t"], must)
             continue
         S = split(b["t"])
+        below = next((x for x in S if BELOW.search(x)), None) if i < len(L) and L[i].get("li") else None
+        if below:  # the list belongs to that sentence, whatever is said after it
+            S.append(S.pop(S.index(below)))
         lead = S[-1] if S else ""
         items = []
-        if lead.endswith(":") or re.search(r"\b(following|include|includes|including)\W*$", lead, re.I) or LISTS.search(lead) and i < len(L) and re.match(r"\W*(?:a|i|1)[.)]", L[i]["t"], re.I):
+        if below or lead.endswith(":") or re.search(r"\b(following|include|includes|including)\W*$", lead, re.I) or LISTS.search(lead) and i < len(L) and re.match(r"\W*(?:a|i|1)[.)]", L[i]["t"], re.I):
             while i < len(L) and L[i].get("li") and not L[i].get("h"):
                 items.append(L[i])
                 i += 1
@@ -474,7 +516,7 @@ def hunt(L, names):
                 continue  # a question to answer, not a rule. open finds those
             asks, must = pull(s, b["over"])
             points = not asks and re.match(r".{3,90}\s\d{1,3}\s*%?$", s) and re.search(r"evaluat|criteri|scor|weight", b["over"], re.I) and len(s.split()) < 16
-            if asks or points or re.search(r"\b(mandatory|minimum|compulsory)\b", b["head"], re.I) and len(s.split()) > 2 or b.get("li") and ASKING.search(b["over"]) and len(s.split()) > 2 and s is S[0] and not s.endswith("?"):
+            if asks or points or re.search(r"\b(mandatory|minimum|compulsory)\b", b["head"], re.I) and len(s.split()) > 2 or b.get("li") and (ASKING.search(b["over"]) or CODED.match(s)) and len(s.split()) > 2 and s is S[0] and not s.endswith("?"):
                 add(b, s, must if asks else True)
         if lead.endswith(":") and not items and pull(lead, b["over"])[0]:
             while i < len(L) and not L[i].get("h") and (L[i].get("tab") or re.match(r"[A-Z][^.:;]{2,60}: \S", L[i]["t"])):
@@ -482,6 +524,7 @@ def hunt(L, names):
                 i += 1
         if items:
             asks, must = pull(lead, b["over"])
+            asks = asks or bool(JUDGED.search(lead))
             mine = not theirs(lead, who)
             tell = [bool(re.search(r"\b(shall|must|(?:is|are|be) required|no later than|disqualified|rejected)\b", x["t"], re.I)) and not x["t"].endswith("?") for x in items]
             if asks and not any(tell) and len(items) < 20 and sum(len(x["t"].split()) for x in items) < 180:
@@ -499,6 +542,7 @@ def hunt(L, names):
 
 # --- the job folder ---
 
+TOTAL = re.compile(r"^\W*(?:grand )?total\b[^\d]{0,40}\|\s*(\d+(?:\.\d+)?)\s*(?:points|%)?\s*$|\b(?:total of|out of(?: a (?:possible|total)(?: of)?)?|maximum (?:score )?of)\s+(\d+)\s*(?:points|%)", re.I)
 CHANCE = re.compile(r"\b(?:win|winning|success)[\s-]*(?:probability|rate|chances?|odds|likelihood)\b|\b(?:probability|chances?|odds|likelihood|likely)\b[^.]{0,40}\b(?:win\w*|award\w*|success)\b|\b\d+\s*(?:%|percent)[^.]{0,30}\b(?:chance|likely|probab\w+|to win|of winning)\b|\bp-?win\b", re.I)
 KEYS = {"n", "words", "kind", "must", "meets", "from", "by", "owner", "need", "where", "q", "ask", "points", "note", "out", "ours"}
 
@@ -542,6 +586,37 @@ def says_when(B, d, about):
     return L[0] if L else None
 
 
+DUE, ASK = r"proposals?|bids?|submi|closing|due|received|tender", r"question|inquir|clarif|quer(?:y|ies)"
+
+
+def past(t):
+    """Is the last day written out in this text behind us? 1/2/2027 isn't read: it can be two days."""
+    L = []
+    for m in re.finditer(DATE, t, re.I):
+        k, n, y = re.search(r"[a-z]{3,}", m[0], re.I), re.search(r"\b\d{1,2}(?!\d)", m[0]), re.search(r"\d{4}", m[0])
+        if k and n and y:
+            try:
+                L.append(date(int(y[0]), "janfebmaraprmayjunjulaugsepoctnovdec".index(k[0][:3].lower()) // 3 + 1, int(n[0])))
+            except ValueError:
+                pass
+    return bool(L) and max(L) < A.today()
+
+
+def written(B, d, about):
+    """A date someone set, against the RFP's own words, so that a wrong one is seen."""
+    r, left = says_when(B, d, about), (date.fromisoformat(d) - A.today()).days
+    out = f"{d}, {days(left)}"
+    if not r:
+        return out + ". NOTE: this isn't among the dates found in the RFP. Check it"
+    out += f". #{r['n']} says \"{A.short(r['t'], 200)}\""
+    m = re.search(r"\b(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}\b", r["t"])
+    if m and int(m[1]) < 13 and int(m[2]) < 13 and m[1] != m[2] and not any(when(d, re.sub(r"\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b", "", q["t"])) for q in B["rows"]):
+        out += f". NOTE: {m[0]} can be read two ways, day first or month first. Find out which"
+    if not re.search(about, r["t"], re.I):
+        out += ". NOTE: that is about something else. Check it"
+    return out + (". THAT DAY HAS PASSED" if left < 0 else "")
+
+
 def named_only(L):
     """Attachments the RFP names that aren't in what we were given."""
     P = re.compile(r"\b(attachment|exhibit|appendix|addendum)\s+((?:[A-Z]-?\d{0,2}|\d{1,2})(?:[.-]\d+)?)\b(?!\.\d)", re.I)
@@ -573,7 +648,7 @@ def rfp(o):
         J = {"name": name, "customer": o.customer, "due": None, "opened": str(A.today()), "file": "", "kind": "list", "questions": []}
     names = [J["customer"]] + (o.alias or []) + b.names().get(J["customer"], [])
     seen = {norm(r["t"]).lower(): r for r in B["rows"]}
-    new, copies, told = [], [], []
+    new, copies, told, touched = [], [], [], collections.OrderedDict()
     for p in o.file:
         L = places(blocks(p))
         words = sum(len(x["t"].split()) for x in L)
@@ -589,6 +664,12 @@ def rfp(o):
             k += 1
             stem, dot, ext = os.path.basename(p).rpartition(".")
             base = f"{stem} ({k}).{ext}"
+        for x in L if B["files"] else []:  # what an addendum says about the places we have already
+            for m in re.finditer(r"\b(?:section|sec\.|article|item|attachment|exhibit|appendix)s?\s+([A-Z]?\d+(?:\.\d+)*|[A-Z])\b", x["t"], re.I):
+                hit = [q["n"] for q in B["rows"] if q["file"] != base and q["sec"] and (q["sec"] + ".").startswith(m[1].upper() + ".")]
+                if hit:
+                    touched[A.short(m[0], 40)] = hit
+        B["total"] = next((float(m[1] or m[2]) for x in L for m in [TOTAL.search(x["t"].replace(",", ""))] if m and EVAL.search(x["over"] + " " + x["t"] + " " + " ".join(map(str, x["cols"])))), B.get("total"))
         B["files"].append({"name": base, "on": str(A.today())})
         copies.append((base, data))
         got = hunt(L, names)
@@ -634,15 +715,22 @@ def rfp(o):
     keep(path, B)  # before job.json, so that a job never has its RFP go missing
     A.save(os.path.join(path, "job.json"), J)
     print(f"{J['name']}: {len(R)} candidates, {len(unsorted_(B))} to sort" + (f", {sum(bool(r.get('theirs')) for r in R)} set aside as the buyer's own duties (matrix {J['name']} --show theirs)" if any(r.get("theirs") for r in R) else ""))
-    L = [r for r in R if re.search(DATE, r["t"], re.I) and WHEN.search(r["t"])]
-    if L and not (J.get("due") and B.get("ask_by")):
+    L = [r for r in (new if o.add else R) if re.search(DATE, r["t"], re.I) and WHEN.search(r["t"])]
+    if L and (o.file or not (J.get("due") and B.get("ask_by"))):
         print("DATES IN IT:")
-        for r in L[:14]:
-            print(f"  #{r['n']} {place(r)}: {A.short(r['t'], 170)}")
-        print(f"Set them with: rfp --add {J['name']} --due 2027-01-31 --ask-by 2027-01-10")
-    for d, what in ((J.get("due"), "due"), (B.get("ask_by"), "ask-by")):
-        if d and not any(when(d, r["t"]) for r in R):
-            print(f"NOTE: {d}, given as --{what}, isn't among the dates found in the RFP. Check it")
+        for r in L[:20]:
+            print(f"  #{r['n']} {place(r)}: {A.short(r['t'], 170)}{' (THAT DAY HAS PASSED)' if past(r['t']) else ''}")
+        if len(L) > 20:
+            print("  and more: " + ", ".join(f"#{r['n']}" for r in L[20:60]))
+        if J.get("due"):
+            print(f"Set now: due {J['due']}" + (f", questions by {B['ask_by']}" if B.get("ask_by") else "") + ". If these change that, set it again")
+        else:
+            print(f"Set them with: rfp --add {J['name']} --due 2027-01-31 --ask-by 2027-01-10")
+    for d, what, about in ((o.due and J["due"], "due", DUE), (o.ask_by and B["ask_by"], "ask-by", ASK)):
+        if d:
+            print(f"--{what} {written(B, d, about)}")
+    if touched:
+        print("PLACES IT NAMES, WITH ROWS OF BEFORE: " + "; ".join(f"{k} ({', '.join('#' + str(i) for i in v[:12])}{' and more' if len(v) > 12 else ''})" for k, v in list(touched.items())[:20]) + ". Where a row no longer holds, leave it out and say which row takes its place")
     if B["missing"]:
         print("NAMED IN IT BUT NOT GIVEN TO US: " + "; ".join(f"{k} ({w})" for k, w in B["missing"][:15]) + (f" and {len(B['missing']) - 15} more" if len(B["missing"]) > 15 else "") + ". Get them and add them, or ask the buyer")
 
@@ -685,9 +773,10 @@ def check(b, r, d, who=None):
     x["kind"] = x.get("kind") or r["guess"]
     if x["kind"] not in KINDS:
         raise Bad(f"kind has to be one of: {', '.join(KINDS)}")
-    x["must"] = x["must"] if isinstance(x.get("must"), bool) else r["must"]
+    x["must"] = x["kind"] == "gate" or (x["must"] if isinstance(x.get("must"), bool) else r["must"])
     if x["kind"] in NEEDS or x.get("meets"):
-        x["meets"] = str(x.get("meets") or "unknown").lower()
+        x["meets"] = str(x.get("meets") or "unknown").lower().strip(" .!")
+        x["meets"] = {"y": "yes", "n": "no", "partial": "partly", "partially": "partly", "in part": "partly", "?": "unknown", "don't know": "unknown", "not sure": "unknown", "tbd": "unknown", "not known yet": "unknown"}.get(x["meets"], x["meets"])
         if x["meets"] not in MEETS:
             raise Bad(f"meets has to be one of: {', '.join(MEETS)}")
     src = x.get("from") or []
@@ -703,6 +792,9 @@ def check(b, r, d, who=None):
         raise Bad("for partly, say in need what is missing")
     if x["kind"] == "score":
         p = str(x.get("points") or "").strip()
+        if not p and r["t"].count(" | "):  # in a table of criteria the last cell is the number
+            m = re.fullmatch(r"(\d{1,4}(?:\.\d+)?)\s*(%|points?|pts)?", r["t"].rpartition(" | ")[2].strip(), re.I)
+            p = m[0] if m else ""
         found = [(m[1], m[2]) for m in POINTS.finditer(r["t"])] + [(m, "") for m in re.findall(r"(?<![\w.,$])\d{1,4}(?:\.\d+)?(?![\w,])", r["t"])]
         if p:
             m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(%|points?|pts)?", p, re.I)
@@ -722,18 +814,26 @@ def check(b, r, d, who=None):
     r.update({k: (v.strip() if isinstance(v, str) else v) for k, v in x.items() if v not in ("", None, [])})
 
 
+def plain(t):
+    """Without the empty boxes at the end of a table's row."""
+    return re.sub(r"(?: \| (?:\W*|\W*yes\W+no\W*|choose(?: an item)?\.?))+$", "", t, flags=re.I) or t
+
+
 def gist(r, room=400):
-    return A.short(r["t"].replace("\n", " / "), room)
+    return A.short(plain(r["t"]).replace("\n", " / "), room)
 
 
 def passed(path, B):
     """What the RFP says that no row holds, so that a reader can see what the finder left alone."""
-    have, out = "\n".join(norm(r["t"]) for r in B["rows"]), []
+    have, out, seen = "\n".join(norm(r["t"]) for r in B["rows"]), [], set()
     for f in B["files"]:
         for x in places(blocks(os.path.join(path, "rfp", f["name"]))):
             rest = [] if x.get("h") and len(x["t"].split()) < 7 else [t for t in ([x["t"]] if x.get("cells") else split(x["t"])) if len(t.split()) > 2 and norm(t) not in have]
-            if rest:
-                out.append((x, " ".join(rest)))
+            t = " ".join(rest)
+            frame = x.get("cells") and (x["cells"] == x["cols"] or any(x["cells"][1:]) and all(re.fullmatch(r"\$?[\s_]*", c) for c in x["cells"][1:])) and not re.search(r"\d\s*(?:%|points)|\b(?:shall|must)\b", t)
+            if rest and not frame and norm(t) not in seen:
+                seen.add(norm(t))
+                out.append((x, t))
     return out
 
 
@@ -766,18 +866,28 @@ def matrix(o):
             print(f"#{r['n']} {place(r)}: {gist(r, 1200 if o.only else 160)}\n   {how}" + ("\n   also at " + "; ".join(r["also"]) if o.only and r.get("also") else ""))
         print(f"MORE: {len(L) - n} after these. Go on with --after {L[n - 1]['n']}" if len(L) > n else "That is all of them" if L else "None")
         return
-    L, n, last = unsorted_(B), o.n or 25, None
-    for r in L[:n]:
+    L, last, n, room = unsorted_(B), None, 0, 21000  # what can be read in one go
+    for r in L[:o.n]:
+        if room < 0:
+            break
+        n += 1
+        t = candidate(b, r)
         if r["over"] != last:
             last = r["over"]
-            print(f"== {r['sec'] + ' ' if r['sec'] else ''}{last or 'before the first heading'}" + (f" ({r['file']})" if len(B["files"]) > 1 else ""))
-        print(f"#{r['n']} [{r['guess']}{'' if r['must'] else ', not a must'}] {place(r)}\n  {gist(r, 900)}" + (f"\n  under: {A.short(r['under'], 160)}" if r.get("under") else ""))
-        if r["guess"] in NEEDS:
-            for i, e in b.find(r["t"], 2):
-                if e != "loose":
-                    t, where, old, x = b.source(i)
-                    print(f"    {i}{' (few of the words)' if e == 'part' else ''}{' OUT OF DATE' if old else ''}: " + (f"{A.short(x['q'], 90)} -> {('[' + x['pick'] + '] ') if x.get('pick') else ''}{A.short(x['a'], 130)}" if x else A.short(t, 200)))
+            t = f"== {r['sec'] + ' ' if r['sec'] else ''}{last or 'before the first heading'}" + (f" ({r['file']})" if len(B["files"]) > 1 else "") + "\n" + t
+        room -= len(t)
+        print(t)
     print(f"MORE: {len(L) - n} to sort after these" if len(L) > n else "That is all that was left to sort" if L else f"Every candidate is sorted: {len(ours(B))} ours, {sum(bool(r.get('out')) for r in B['rows'])} left out with a reason, {sum(bool(r.get('theirs')) and not r.get('kind') and not r.get('out') for r in B['rows'])} the buyer's own")
+
+
+def candidate(b, r):
+    """One candidate, with what the library says of it."""
+    out = [f"#{r['n']} [{r['guess']}{'' if r['must'] else ', not a must'}] {place(r)}\n  {gist(r, 1800)}" + (f"\n  under: {A.short(r['under'], 160)}" if r.get("under") else "")]
+    for i, e in b.find(r["t"], 2) if r["guess"] in NEEDS else []:
+        if e != "loose":
+            t, where, old, x = b.source(i)
+            out.append(f"    {i}{' (few of the words)' if e == 'part' else ''}{' OUT OF DATE' if old else ''}: " + (f"{A.short(x['q'], 90)} -> {('[' + x['pick'] + '] ') if x.get('pick') else ''}{A.short(x['a'], 130)}" if x else A.short(t, 200)))
+    return "\n".join(out)
 
 
 def sort(o, b, path, J, B):
@@ -790,7 +900,7 @@ def sort(o, b, path, J, B):
     L = [L] if isinstance(L, dict) else L
     if not isinstance(L, list) or not all(isinstance(d, dict) for d in L):
         raise Bad("rows are a JSON list of objects")
-    rows, bad, done = {r["n"]: r for r in B["rows"]}, [], 0
+    rows, bad, done, skipped = {r["n"]: r for r in B["rows"]}, [], 0, []
     for d in L:
         if set(d) - KEYS:
             bad.append(f"{d.get('n', '?')}: no field called {', '.join(sorted(set(d) - KEYS))}. There is: {', '.join(sorted(KEYS))}")
@@ -816,16 +926,24 @@ def sort(o, b, path, J, B):
         except Bad as e:
             bad.append(f"{d.get('n', 'new row')}: {e}")
             continue
+        no = {}
         for n in want:
             try:
                 if n not in rows:
                     raise Bad("no such row")
+                if len(want) > 1 and rows[n].get("theirs") and "ours" not in d:
+                    skipped.append(n)
+                    continue
                 check(b, rows[n], d)
                 done += 1
             except Bad as e:
-                bad.append(f"#{n}: {e}")
+                no.setdefault(str(e), []).append(n)
+        bad += [f"{spans(L)}: {e}" for e, L in no.items()]
     keep(path, B)
-    print(f"Saved {A.many(done, 'row')}")
+    print(f"Saved {A.many(done, 'row')}" + (f". Left alone, as the buyer's own: {', '.join('#' + str(n) for n in skipped)}" if skipped else ""))
+    bare = [r["n"] for r in B["rows"] if r.get("kind") == "score" and not r.get("points")]
+    if bare:
+        print(f"Scoring without points: {', '.join('#' + str(n) for n in bare)}. Give the points if the row has them and no other row does")
     if bad:
         print("NOT SAVED, fix these:")
         for x in bad:
@@ -855,12 +973,12 @@ def cover(J, B):
                 hit = [n for n, s in sets if len(s) > 3 and len(s & w) / len(s | w) >= .7]
         st = [qs[n]["state"] for n in hit]
         words = f"question{'s' * (len(hit) > 1)} {', '.join(map(str, hit[:6]))} ({'approved' if all(s == 'approved' for s in st) else ', '.join(sorted({'theirs': 'filled in by them', 'open': 'to do', 'ask': 'waiting', 'check': 'drafted', 'draft': 'drafted', 'skip': 'skipped'}.get(s, s) for s in st))})" if hit else ""
-        out[r["n"]] = ("yes" if r.get("where") or st and all(s in ("approved", "theirs") for s in st) else "begun" if st else "", "; ".join(x for x in (r.get("where", ""), words) if x))
+        out[r["n"]] = ("yes" if r.get("where") or st and all(s == "approved" for s in st) else "begun" if st else "", "; ".join(x for x in (r.get("where", ""), words) if x))
     return out
 
 
 def backing(b, r):
-    """(is it backed by something in date, what a person should look at)"""
+    """(is it backed by something in date that says so, what a person should look at)"""
     look, texts, old = [], [], False
     for i in r.get("from", []):
         try:
@@ -879,12 +997,14 @@ def backing(b, r):
             look.append(f"{i} comes with a note: {A.short(x['note'], 140)}")
         if x and r.get("meets") == "yes" and A.lean(x.get("pick"), x["a"]) == "no":
             look.append(f"{i} says no")
+            old = True
     if texts and r.get("meets") == "yes":
         t = re.sub(r"\b(?:sections?|sec\.|articles?|attachments?|appendix|exhibits?|table|rfp)\s+(?:no\. ?|# ?)?[\w.-]+", "", r["t"], flags=re.I)
-        t = OWN.sub("", LI.sub("", t))
+        t = OWN.sub("", LI.sub("", re.sub(r"^[^\s|]{1,12} \| ", "", t)))  # the row's own number is no claim
         no = [x for x in A.unproven(t, texts + [b.cfg["name"]]) if re.search(r"\d", x)]
         if no:
             look.append(f"they say {', '.join(no[:4])}, which {', '.join(r['from'])} do{'es' * (len(r['from']) == 1)}n't")
+            old = True
     return bool(r.get("from")) and not old and r.get("meets") in ("yes", "partly"), look
 
 
@@ -905,9 +1025,32 @@ def facts(b, J, B):
     F["ask"] = [(r["ask"], r["n"]) for r in F["rows"] if r.get("ask")] + [(q, None) for q in (B.get("advice") or {}).get("ask", [])]
     F["days"] = (date.fromisoformat(J["due"]) - A.today()).days if J.get("due") else None
     F["ask_days"] = (date.fromisoformat(B["ask_by"]) - A.today()).days if B.get("ask_by") else None
-    F["due_at"], F["ask_at"] = says_when(B, J.get("due"), r"proposals?|bids?|submi|closing|due|received"), says_when(B, B.get("ask_by"), r"question|inquir|clarif")
+    F["due_at"], F["ask_at"] = says_when(B, J.get("due"), DUE), says_when(B, B.get("ask_by"), ASK)
     F["now"] = [len(F["rows"]), len(F["left"]), sorted(r["n"] for r in F["no"]), sorted(r["n"] for r in F["partly"]), sorted(r["n"] for r in F["unknown"])]
     return F
+
+
+def apart(L):
+    """What can put us out, one by one, and the rest."""
+    return [r for r in L if r["kind"] == "gate"][:25], [r for r in L if r["kind"] != "gate"] + [r for r in L if r["kind"] == "gate"][25:]
+
+
+def owed(L):
+    who = {}
+    for r in L:
+        who.setdefault(r.get("owner", ""), []).append(r)
+    return sorted(who.items(), key=lambda x: (x[0] != "", -len(x[1])))
+
+
+def spans(L):
+    """#3-7, #9"""
+    out = []
+    for n in sorted(L):
+        if out and out[-1][1] == n - 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return ", ".join(f"#{a}" + (f"-{b}" if b > a else "") for a, b in out)
 
 
 def pct(a, b):
@@ -916,6 +1059,12 @@ def pct(a, b):
 
 def days(n):
     return "" if n is None else f"{A.many(n, 'day')} left" if n > 0 else "today" if n == 0 else f"{A.many(-n, 'day')} ago"
+
+
+def uneven(B, t, u):
+    """Says so when the points don't come to what they should."""
+    want = 100 if u else B.get("total")
+    return f". The RFP says {want:g}{u} in all: one is missing, or one is a part of another" if want and abs(t - want) > .5 else ""
 
 
 def bid(o):
@@ -936,6 +1085,8 @@ def bid(o):
     if o.file or o.decide:
         keep(path, B)
     print(f"{J['customer']}: " + (f"due {J['due']}, {days(F['days'])}" if J.get("due") else "NO DEADLINE SET. Use rfp --add with --due") + (f". Questions to them by {B['ask_by']}, {days(F['ask_days'])}" if B.get("ask_by") else ". No date set for questions to them"))
+    if F["due_at"]:
+        print(f"  In their words (#{F['due_at']['n']}): {gist(F['due_at'], 200)}")
     if F["left"]:
         print(f"NOT SORTED YET: {len(F['left'])} of {len(B['rows'])} candidates. What follows leaves them out. Go on with: matrix {J['name']}")
     n = len(F["need"])
@@ -943,10 +1094,14 @@ def bid(o):
     print(f"Backed by an answer or document in date: {len(F['backed'])} of {n} ({pct(len(F['backed']), n)}). On a person's word: {len(F['word'])}")
     for k, t in (("no", "MUSTS WE DON'T MEET"), ("partly", "MUSTS WE MEET IN PART"), ("unknown", "MUSTS WE CAN'T SHOW YET")):
         print(f"{t}: {len(F[k])}")
-        for r in F[k][:25]:
+        near, far = (F[k][:25], F[k][25:]) if k != "unknown" or len(F[k]) < 16 else apart(F[k])
+        for r in near:
             print(f"  #{r['n']} [{r['kind']}] {place(r)}: {gist(r, 150)}" + (f"\n      it takes: {r['need']}" if r.get("need") else "") + (f"\n      owner: {r['owner']}" if r.get("owner") else ""))
-        if len(F[k]) > 25:
-            print(f"  and {len(F[k]) - 25} more, all on the page")
+        if far and k == "unknown":
+            for who, L in owed(far):
+                print(f"  {who or 'NOBODY NAMED'}: {A.many(len(L), 'row')}, {spans(r['n'] for r in L)}")
+        elif far:
+            print(f"  and {len(far)} more, all on the page")
     if F["look"]:
         print(f"LOOK AT: {len(F['look'])}")
         for r, w in F["look"][:25]:
@@ -956,9 +1111,9 @@ def bid(o):
     if F["score"]:
         print("POINTS: " + "; ".join(A.short(re.split(r"\n| \| ", r["t"])[0], 60) + f": {r['points']:g}{r.get('unit', '')}" for r in F["score"]))
         for u in ("%", ""):
-            t = sum(r["points"] for r in F["score"] if r.get("unit", "") == u)
+            t = sum(r["points"] for r in F["score"] if r.get("unit", "") == u and not re.search(r"\b(?:additional|bonus|extra) ", r["t"], re.I))
             if t:
-                print(f"  together {t:g}{u or ' points'}" + (". That isn't 100%: one is missing, or one is a part of another" if u and abs(t - 100) > .5 else ""))
+                print(f"  together {t:g}{u or ' points'}{uneven(B, t, u)}")
     if F["ask"]:
         print("QUESTIONS FOR THE BUYER" + (" (THE DATE FOR THESE HAS PASSED)" if (F["ask_days"] or 0) < 0 else "") + ":")
         for q, i in F["ask"]:
@@ -1119,7 +1274,7 @@ HTML = """<!DOCTYPE html>
 
 CSS = """
 .band .by{margin:10px 0 0;font-size:17px}
-main{max-width:1232px;margin:0 auto;padding:38px 16px 90px}h2{margin:52px 0 4px}h3{font:600 16px/1.4 var(--text);margin:26px 0 2px}main p{margin:0}.dim{color:var(--dim)}.lede{color:var(--dim);max-width:70ch;margin:0 0 14px!important}
+main{max-width:1232px;margin:0 auto;padding:38px 16px 90px}h2{margin:52px 0 4px}h3{font:600 16px/1.4 var(--text);margin:26px 0 2px}main p{margin:0}.band a{color:inherit}.dim{color:var(--dim)}.lede{color:var(--dim);max-width:70ch;margin:0 0 14px!important}
 .sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 30px;border-top:1px solid var(--ink);border-bottom:1px solid var(--line)}.sum div{padding:18px 24px 20px}.sum div+div{border-left:1px solid var(--line)}.sum div:first-child{padding-left:0}
 .sum dt{font:500 46px/1 var(--display);letter-spacing:-.01em;font-variant-numeric:lining-nums}.sum dd{margin:9px 0 0;color:var(--dim);line-height:1.35}.sum .hot dt{color:var(--hot)}
 .bar{display:flex;height:10px;border-radius:5px;overflow:hidden;margin:4px 0 12px;gap:2px}.bar i{display:block}.b1{background:var(--good)}.b2{background:color-mix(in srgb,var(--good) 45%,var(--bg))}.b3{background:var(--s1)}.b4{background:var(--edge)}.b5{background:var(--ember)}
@@ -1133,7 +1288,7 @@ main{max-width:1232px;margin:0 auto;padding:38px 16px 90px}h2{margin:52px 0 4px}
 details{margin-top:14px}summary{cursor:pointer;color:var(--dim)}
 @media(max-width:860px){.sum{grid-template-columns:1fr 1fr}.sum div{padding:14px 16px 16px}.sum div:nth-child(odd){padding-left:0;border-left:0}.sum div:nth-child(n+3){border-top:1px solid var(--line)}.r,.r.w{grid-template-columns:40px minmax(0,1fr)}.r>:nth-child(n+3){grid-column:2}.pts .g{display:none}.sign{grid-template-columns:1fr}}
 @media print{:root,:root:where(:not([data-theme=light])){color-scheme:light;--bg:#fff;--raise:#fff;--ink:#16121f;--dim:#565064;--line:#d8d4de;--edge:#8d84a0;--hot:#9c3209;--good:#0d7a6c;--s1:#6a4fb3}
-@page{margin:16mm 14mm}body{font-size:10.5pt}main{padding:14px 0 0;max-width:none}.band{padding:0 0 10px}h1{font-size:28pt}h2{font-size:15pt;margin-top:24px;break-after:avoid}.sum dt{font-size:26pt}.r,.list li,.pts tr,.sum,.sign{break-inside:avoid}.r .at,.sign{font-size:9pt}.bar,.key i,.pts .g i,.need::before{print-color-adjust:exact;-webkit-print-color-adjust:exact}a{color:inherit}.band .by{color:#333}}
+@page{margin:16mm 14mm}body{font-size:10.5pt}main{padding:14px 0 0;max-width:none}.band{padding:0 0 10px}h1{font-size:28pt}h2{font-size:15pt;margin-top:24px;break-after:avoid}.sum dt{font-size:26pt}.r,.list li,.pts tr,.sum,.sign{break-inside:avoid}.r .at,.sign{font-size:9pt}.bar,.key i,.pts .g i,.need::before{print-color-adjust:exact;-webkit-print-color-adjust:exact}a{color:inherit}.band .by{color:#333}.all{break-before:page}}
 """
 
 
@@ -1157,27 +1312,28 @@ def page(b, J, B, F):
         return out + ([f"{r['by']} says so"] if r.get("by") else [])
 
     def brief(r):
-        return f'<div class="r"><a class="no" href="#r{r["n"]}">{r["n"]}</a><div><p class="t">{E(r["t"])}</p>{at(r)}</div><div>' + (f"<p>{E(r['need'])}</p>" if r.get("need") else '<p class="dim">Nobody has said what it would take</p>' if r.get("meets") != "unknown" else "") + (f'<span class="l dim">{E(r["owner"])} to say</span>' if r.get("owner") and r.get("meets") == "unknown" else f'<span class="l dim">Owner: {E(r["owner"])}</span>' if r.get("owner") else '<span class="l dim">No owner yet</span>') + "</div></div>"
+        return f'<div class="r"><a class="no" href="#r{r["n"]}">{r["n"]}</a><div><p class="t">{E(plain(r["t"]))}</p>{at(r)}</div><div>' + (f"<p>{E(r['need'])}</p>" if r.get("need") else '<p class="dim">Nobody has said what it would take</p>' if r.get("meets") != "unknown" else "") + (f'<span class="l dim">{E(r["owner"])} to say</span>' if r.get("owner") and r.get("meets") == "unknown" else f'<span class="l dim">Owner: {E(r["owner"])}</span>' if r.get("owner") else '<span class="l dim">No owner yet</span>') + "</div></div>"
 
     H = []
     n, back_ = len(F["need"]), len(F["backed"])
     due = F["due_at"]
     if F["left"]:
         H.append(f'<p class="need" style="margin-bottom:26px">{A.many(len(F["left"]), "passage")} of the RFP still to be sorted, and not counted here</p>')
-    d = F["days"]
+    d, out = F["days"], [r for r in F["no"] if r["kind"] == "gate"]
     H.append('<dl class="sum">' + "".join(f'<div{" class=hot" if hot else ""}><dt>{a}</dt><dd>{t}</dd></div>' for a, t, hot in (
         (max(d, 0) if d is not None else "?", ("day" if d == 1 else "days") + f" to the deadline, {long(J['due'])}" if d is not None and d >= 0 else "days left, the deadline has passed" if d is not None else "no deadline set", d is not None and d < 7),
-        (len(F["no"]), "must we don't meet" if len(F["no"]) == 1 else "musts we don't meet", F["no"]),
+        (len(F["no"]), ("must we don't meet" if len(F["no"]) == 1 else "musts we don't meet") + (f", {'and it puts' if len(F['no']) == 1 else f'and {len(out)} of them ' + ('puts' if len(out) == 1 else 'put')} the bid out" if out else ", none of which puts the bid out" if F["no"] else ""), F["no"]),
         (len(F["unknown"]) + len(F["partly"]), "musts we can't fully show yet" if F["partly"] else "musts we can't show yet", False),
         (pct(back_, n) if n else "?", f"of what they ask for is backed by an answer or document in date, {back_} of {n}", False))) + "</dl>")
-    C = [("b1", "backed and in date", back_), ("b2", "on someone's word, or on something out of date", sum(r["meets"] == "yes" for r in F["need"]) - back_), ("b3", "met in part", sum(r["meets"] == "partly" for r in F["need"])), ("b4", "not known yet", sum(r["meets"] == "unknown" for r in F["need"])), ("b5", "not met", sum(r["meets"] == "no" for r in F["need"]))]
+    C = [("b1", "backed and in date", back_), ("b2", "a yes on someone's word, or to look at again", sum(r["meets"] == "yes" for r in F["need"]) - back_), ("b3", "met in part", sum(r["meets"] == "partly" for r in F["need"])), ("b4", "not known yet", sum(r["meets"] == "unknown" for r in F["need"])), ("b5", "not met", sum(r["meets"] == "no" for r in F["need"]))]
     if n:
         H.append('<div class="bar" aria-hidden="true">' + "".join(f'<i class="{c}" style="flex:{k}"></i>' for c, _, k in C if k) + '</div><ul class="key">' + "".join(f'<li><i class="{c}"></i><b>{k}</b> {t}</li>' for c, t, k in C if k) + "</ul>")
     if due:
         H.append(f'<h2>How the deadline is written</h2><p class="lede">{E(gist(due))}<span class="at"> ({E(place(due))})</span></p>')
     for k, t, lede in (("no", "Musts we don't meet", "Those that would put the bid out come first."), ("partly", "Musts we meet in part", ""), ("unknown", "Musts we can't show yet", "Nothing in the library and nobody asked yet, or waiting for the person named.")):
+        near, far = apart(F[k]) if k == "unknown" and len(F[k]) > 15 else (F[k], [])
         if F[k]:
-            H.append(f"<h2>{t}</h2>" + (f'<p class="lede">{lede}</p>' if lede else "") + "".join(brief(r) for r in F[k][:12 if k == "unknown" else None]) + (f'<p class="lede" style="padding-top:14px">And {len(F[k]) - 12} more, marked “Not known yet” further down.</p>' if k == "unknown" and len(F[k]) > 12 else ""))
+            H.append(f"<h2>{t}</h2>" + (f'<p class="lede">{lede}</p>' if lede else "") + "".join(brief(r) for r in near) + "".join(f'<div class="r"><span></span><div><p class="t">{len(L)} more {("waits" if len(L) == 1 else "wait") + " for " + E(who) if who else "with nobody named yet"}</p></div><p class="dim">{link(spans(r["n"] for r in L))}</p></div>' for who, L in owed(far)))
     if F["look"]:
         H.append('<h2>Look at these again</h2>' + li(f'<a class="no" href="#r{r["n"]}">#{r["n"]}</a> {E(gist(r, 120))}<br><span class="need">{E("; ".join(w))}</span>' for r, w in F["look"]))
     if F["score"]:
@@ -1190,7 +1346,7 @@ def page(b, J, B, F):
     if B.get("missing"):
         H.append('<h2>Named in the RFP, but not given to us</h2>' + li(f"{E(k)} <span class=\"dim\">({E(w)})</span>" for k, w in B["missing"]))
     a, D = B.get("advice"), B.get("decisions", [])
-    H.append('<section class="rec">')
+    H.append('<section class="rec" id="rec">')
     if a:
         H.append(f'<h2>What Claude recommends</h2><p class="say">{dict([("bid", "Bid"), ("no bid", "Don’t bid"), ("bid if", "Bid, if")])[a["say"]]}</p>' + (f'<p class="need">The facts have changed since this was written on {long(a["on"])}</p>' if a["now"] != F["now"] else "") + li(link(E(x)) for x in a["why"]) + ("<h3>What it would take</h3>" + li(link(E(x)) for x in a["takes"]) if a.get("takes") else ""))
     if D:
@@ -1200,18 +1356,19 @@ def page(b, J, B, F):
     else:
         H.append('<h2>The decision</h2><p class="dim">Nobody has decided yet.</p><div class="sign"><span>Bid or not, and why</span><span>Decided by</span><span>Date</span></div>')
     H.append("</section>")
-    for k, t in KINDS.items():
-        L = [r for r in F["rows"] if r["kind"] == k]
+    for i, (k, t, L) in enumerate([(k, t, L) for k, t in KINDS.items() for L in [[r for r in F["rows"] if r["kind"] == k]] if L]):
         if L:
-            H.append(f"<h2>{t}</h2>" + "".join(f'<div class="r w" id="r{r["n"]}"><span class="no">{r["n"]}</span><div><p class="t">{E(r["t"])}</p>{at(r)}</div><div>' + (f'<p class="st{" need" if r.get("meets") == "no" else ""}">{word[r["meets"]]}</p>' if r.get("meets") else f'<p class="st">{r["points"]:g}{r.get("unit") or " points"}</p>' if r.get("points") else "") + "".join(f'<span class="l dim">{E(x)}</span>' for x in behind(r)) + (f'<span class="l">{E(r["need"])}</span>' if r.get("need") else "") + (f'<span class="l dim">{E(r["note"])}</span>' if r.get("note") else "") + ("" if r["must"] else '<span class="l dim">Wanted, not a must</span>') + "</div><div>" + (f'<p>{E(r["owner"])}</p>' if r.get("owner") else "") + (f'<span class="l dim">{E(F["cover"][r["n"]][1])}</span>' if F["cover"][r["n"]][1] else "") + "</div></div>" for r in L))
+            H.append(f"<h2{' class=all' if not i else ''}>{t}</h2>" + "".join(f'<div class="r w" id="r{r["n"]}"><span class="no">{r["n"]}</span><div><p class="t">{E(plain(r["t"]))}</p>{at(r)}</div><div>' + (f'<p class="st{" need" if r.get("meets") == "no" else ""}">{word[r["meets"]]}</p>' if r.get("meets") else f'<p class="st">{r["points"]:g}{r.get("unit") or " points"}</p>' if r.get("points") else "") + "".join(f'<span class="l dim">{E(x)}</span>' for x in behind(r)) + (f'<span class="l">{E(r["need"])}</span>' if r.get("need") else "") + (f'<span class="l dim">{E(r["note"])}</span>' if r.get("note") else "") + ("" if r["must"] else '<span class="l dim">Wanted, not a must</span>') + "</div><div>" + (f'<p>{E(r["owner"])}</p>' if r.get("owner") else "") + (f'<span class="l dim">{E(F["cover"][r["n"]][1])}</span>' if F["cover"][r["n"]][1] else "") + "</div></div>" for r in L))
     for L, t in ((F["out"], "left out, with the reason"), (F["theirs"], "read as the buyer’s own duty")):
         if L:
             H.append(f'<details><summary>{A.many(len(L), "passage")} {t}</summary>' + "".join(f'<div class="r"><span class="no">{r["n"]}</span><div><p class="t">{E(gist(r, 300))}</p>{at(r)}</div><p class="dim">{E(r.get("out", ""))}</p></div>' for r in L) + "</details>")
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "look.css"), encoding="utf-8") as f:
         css = f.read()
     title = f"{J['customer']}: " + ("bid or not" if not D else "we bid" if D[-1]["what"] == "bid" else "we don’t bid")
+    says = {"bid": "to bid", "no bid": "not to bid", "bid if": "to bid, on conditions"}
+    state = f'Decided by {D[-1]["by"]} on {long(D[-1]["on"])}. ' if D else "Nobody has decided yet. " + (f'<a href="#rec">Claude recommends {says[a["say"]]}</a>{", but the facts have changed since" if a["now"] != F["now"] else ""}. ' if a else "")
     sub = f"{A.many(len(F['musts']), 'must')} among {A.many(len(F['rows']), 'thing')} the RFP asks for, as of {long(str(A.today()))}"
-    return HTML % (E(title), css + CSS, E(title), E(sub), "\n".join(H))
+    return HTML % (E(title), css + CSS, E(title), (state if not D else E(state)) + E(sub), "\n".join(H))
 
 
 # --- hooks for the other commands ---
@@ -1224,7 +1381,9 @@ def waiting(b, customer):
             J = A.load(os.path.join(j, x, "job.json")) or {}
             if J.get("customer") == customer and not J.get("questions"):
                 hit.append(x)
-    return hit[0] if len(hit) == 1 else None
+    if len(hit) > 1:
+        raise Bad(f"{len(hit)} RFPs of {customer} have no questions yet: {', '.join(hit)}. Say which one this belongs to with --name, or give it a new name")
+    return hit[0] if hit else None
 
 
 def line(path, J, short=False):

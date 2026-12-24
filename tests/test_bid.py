@@ -304,7 +304,7 @@ class Finding(Bid):
         self.assertNotIn("Late proposals will not be opened", out)
         whole = bid.norm(out)
         for x in bid.places(bid.blocks(self.docx)):  # every passage is on one list or the other
-            if not x.get("h") and len(x["t"].split()) > 2:
+            if not x.get("h") and len(x["t"].split()) > 2 and x.get("cells") != (x["cols"] or None):  # but not a table's first row
                 first = bid.norm(bid.split(x["t"])[0])
                 self.assertTrue(any(first in t for t in held) or first[:200] in whole, first)
 
@@ -395,11 +395,11 @@ class Matrix(Bid):
         out = self.run_("bid", self.job_)
         self.assertIn("they say $10000000", out.replace(",", ""))
         self.assertIn("A3 is out of date", out)
-        self.assertIn("in date: 2 of 3", out)
+        self.assertIn("in date: 1 of 3", out)  # the other two have something to look at
         self.run_("retire", "A1", "--why", "The report ran out")
         out = self.run_("bid", self.job_)
         self.assertIn("A1 was retired", out)
-        self.assertIn("in date: 1 of 3", out)
+        self.assertIn("in date: 0 of 3", out)
 
     def test_the_countys_duties_are_not_ours(self):
         self.rfp()

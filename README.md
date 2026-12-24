@@ -26,9 +26,9 @@ Then say **"set up Van Winkle"** and hand over two or three questionnaires you'v
 
 ## Before you answer: should you bid?
 
-Give Claude a long RFP and ask "should we bid on this?" It lists every requirement in the buyer's own words, with the section it came from, and checks each one against your library. You get a page with the days left, the musts you don't meet or can't show, where the points are and what to ask the buyer, and an Excel sheet your team can fill in and hand back. Claude says what it would do and why, and never guesses at your chance of winning. One of you decides, and that is written down. If you bid, the list shows what your answers cover.
+Give Claude a long RFP and ask "should we bid on this?" It lists what the RFP asks for in the buyer's own words, with the section each came from, and checks it against your library. You get a page with the days left, the musts you don't meet or can't show yet, where the points are and what to ask the buyer, and an Excel sheet your team can fill in and hand back. Claude says what it would do and why, but not your chance of winning, which nobody can know. One of you decides, and that is written down. If you bid, the list shows what your answers cover.
 
-The script finds most requirements, not all. In two tenders it had never seen it found 66% and 78% of those a careful reader did, and it was improved afterwards. So Claude also reads what the script passed over, and someone on your team should read the RFP too.
+**It doesn't find everything.** We marked the requirements by hand in five public tenders, two of them only in part, before the script had seen any. It found 279 of 325 (86%), from 76% in the worst to 93% in the best, and about a third of what it listed wasn't a requirement. It has been improved since. Claude sorts the list and reads what the script passed over, but someone on your team should still read the RFP.
 
 ## One link instead of sheets
 
