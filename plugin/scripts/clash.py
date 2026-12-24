@@ -42,7 +42,7 @@ def names(A, s, own):
 def amounts(A, s):
     """What a clause says that is either right or wrong, as (kind, value, how it reads)."""
     s = re.sub(r"(?<=\d),(?=\d{3}\b)", "", s)
-    s = re.sub(r"\b(" + "|".join(A.COUNT) + r")\b", lambda m: A.COUNT[m[0].lower()], s, flags=re.I)
+    s = re.sub(r"\b(" + "|".join(sorted(A.COUNT, key=len, reverse=True)) + r")\b", lambda m: str(A.COUNT[m[0].lower()]), s, flags=re.I)
     out = []
 
     def take(p, kind, value):
