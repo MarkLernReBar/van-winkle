@@ -1,5 +1,5 @@
 """Forms as customers really draw them: where the questions are, where the answers go, and that nothing else changes."""
-import io, json, re, unittest, zipfile
+import io, json, os, re, unittest, zipfile
 from xml.sax.saxutils import escape
 
 from test_answers import A, Case, files
@@ -109,7 +109,7 @@ class Forms(Case):
                 L.append({"n": q["n"], "from": ["A1"], **({"pick": (picks or {}).get(q["n"], (q.get("options") or q.get("hint") or ["Yes"])[0])} if q.get("choice") else {}), **({"answer": f"Yes, we do this {'!' * q['n']}"} if q.get("text") and words else {})})
         self.fill(j, *L)
         self.run_("approve", j, *[d["n"] for d in L], "--by", "Sam")
-        self.out = self.file.replace("/f", "/out")
+        self.out = os.path.join(os.path.dirname(self.file), "out" + os.path.basename(self.file))
         self.exported = self.run_("export", j, "--out", self.out)
         if self.out.endswith("xlsx"):
             a, b = cells(self.file), cells(self.out)
