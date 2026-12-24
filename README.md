@@ -54,7 +54,8 @@ It checks numbers, dates and names against the source. Only a person can catch a
 What has been tried, so you know what you're trusting:
 
 - **Fresh Claudes, made-up company.** Four sessions that had never seen the plugin answered 123 reworded and trick questions, from libraries of 40 to 2,098 answers. Of the 98 with a past answer, 94 came out right and on 4 they were cautious and left something for a colleague. All 25 with no answer on file were left blank. Nothing was invented. The two larger runs used the same 36 questions. We wrote the questions and the answer key.
-- **32 public questionnaire files,** among them a HECVAT and five editions of the CAIQ; 23 are sample forms from one open source project. 29 were filled in and compared with the original: every answer was in its place and nothing else had changed.
+- **More than 50 public questionnaire files,** among them HECVATs and five editions of the CAIQ; 23 are sample forms from one open source project. Some layouts it hadn't seen were read wrongly at first, and those we know of are fixed, except tables inside tables, which it leaves alone, and "tick all that apply", where it ticks one.
+- **A 39-page county RFP and a 600-answer move from Loopio,** both made up by us and run twice from start to finish by fresh Claudes. In the last Loopio run all 75 answers were right. In the last RFP run, 118 were filled in and five were wrong or had nothing behind them, mostly colleagues' short replies used as they were. The script now stops replies like those, but it won't stop all of them.
 - **Damage.** Thousands of deliberately broken files, and saves killed halfway. None crashed it or lost an answer.
 
 What hasn't:

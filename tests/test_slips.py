@@ -91,6 +91,42 @@ class Slips(Base):
         self.fill("j", {"n": 1, "answer": "The migration includes three trial runs.", "from": ["A1"]}, {"n": 2, "answer": "The migration includes two trial runs.", "from": ["A1"]})
         self.assertIn("CONTRADICTION #1 and #2", self.run_("status", "j"))
 
+    def test_honest_short_replies_are_answers(self):
+        for x in ("In the US only", "In the event of a breach, within 72 hours", "Per our policy, 72 hours", "Depends on the plan: 4 hours on Enterprise, 8 on Standard", "Already in place since 2022", "Last tested last year, no critical findings", "The usual cap is the fees paid in the last 12 months.", "Same as production: AES-256", "Later releases are quarterly", "Write access is limited to admins", "Me Linh Tran, CISO", "Refer to trust.example.com", "Certificate attached"):
+            self.assertFalse(A.aside(x), x)
+        for x in ("In the MSA", "in the shared drive", "as per policy", "depends on the customer", "same as last year", "the usual", "already sent it", "later today", "12 I think"):
+            self.assertTrue(A.aside(x), x)
+
+    def test_confirmed_answers_please_confirm(self):
+        p = self.csv("f.csv", ["Question", "Yes/No", "Comments"], ["Please confirm that customer data is encrypted.", "", ""], ["Do you encrypt laptops?", "", ""])
+        self.run_("open", p, "--customer", "Meridian Health", "--name", "j")
+        self.fill("j", {"n": 1, "ask": "Ines Falk", "why": "?"})
+        self.assertIn("1 answer from", self.sheet_back("Ines Falk", D="Yes", E="Confirmed"))
+
+    def test_the_same_review_taken_in_twice(self):
+        self.review(G="Changed", H="Yes. All staff are screened before their first day.")
+        self.assertEqual(self.job("j")[1]["state"], "approved")
+        self.run_("back", "j", self.p, "--by", "Omar Reyes")
+        self.assertEqual(self.job("j")[1]["state"], "approved")
+
+    def test_one_customers_account_manager(self):
+        self.add("Who will be our account manager?", "Lena Moss, lena@example.com")
+        self.ask("Who will be our account manager?")
+        self.assertIn("LEFT FOR A PERSON", self.run_("fill", "j", "--same"))
+
+    def test_levels_and_objectives_are_no_contradiction(self):
+        self.add("Our service levels", "4 hours for the core service. 1 hour for the core service. We respond to medium severity tickets within 4 hours. We respond to high severity tickets within 1 hour. 85 healthcare customers. 1,100 customers.")
+        self.ask("What is your recovery time objective?", "What is your recovery point objective?", "How fast do you respond to medium severity tickets?", "How fast do you respond to high severity tickets?", "How many healthcare customers do you have?", "How many customers do you have?")
+        self.fill("j", *[{"n": n, "answer": a, "from": ["A1"]} for n, a in enumerate(("4 hours for the core service.", "1 hour for the core service.", "We respond to medium severity tickets within 4 hours.", "We respond to high severity tickets within 1 hour.", "85 healthcare customers.", "1,100 customers."), 1)])
+        self.assertNotIn("CONTRADICTION", self.run_("status", "j"))
+
+    def test_an_answer_turned_round_is_not_a_shorter_one(self):
+        self.add("Do backups leave the United States?", "Backups do not leave the United States, and the restore copies stay in Ohio.")
+        self.ask("Do backups leave the United States?")
+        self.fill("j", {"n": 1, "answer": "Backups leave the United States.", "from": ["A1"]})
+        self.run_("approve", "j", "1", "--by", "Sam Ortiz")
+        self.assertIn("CHANGED", self.run_("keep", "j"))
+
 
 if __name__ == "__main__":
     unittest.main()

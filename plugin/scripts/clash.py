@@ -1,7 +1,7 @@
 """Finds answers that contradict each other or a document: the same subject with another number, date or yes/no. Words and arithmetic only, so it misses some."""
 import collections, math, re
 
-APART = [("high", "low"), ("critical", "low"), ("minimum", "maximum"), ("inside", "outside"), ("internal", "external"), ("weekday", "weekend"), ("first", "second")]
+APART = [("high", "low"), ("critical", "low"), ("minimum", "maximum"), ("inside", "outside"), ("internal", "external"), ("weekday", "weekend"), ("first", "second"), ("clock", "point"), ("high", "medium"), ("medium", "low"), ("critical", "high"), ("critical", "medium"), ("respons", "resolution")]
 TIME = {"second": 1 / 60, "minute": 1, "hour": 60, "day": 1440, "week": 10080, "month": 43830, "quarter": 131490, "year": 525960}
 U = "(second|minute|hour|day|week|month|quarter|year)"
 WEEK = "monday tuesday wednesday thursday friday saturday sunday".split()
@@ -66,7 +66,7 @@ def amounts(A, s):
     take(r"[$€£]\s?(\d+(?:\.\d+)?)\s?(million|billion|m|k|bn)?\b", "$", lambda m: float(m[1]) * {"m": 1e6, "k": 1e3, "b": 1e9}.get((m[2] or " ")[0].lower(), 1))
     take(r"\b([A-Z][A-Za-z]+) ?v?(\d+\.\d+)\b", lambda m: "v " + m[1].lower(), lambda m: m[2])
     take(r"\bnet[ -](\d+)\b", "net", lambda m: int(m[1]))
-    take(r"(?<![\w.])(\d+)\+? (?:(?!(?:of|or|and|to|in|on|at|per|for|by|is|are|the|as|from|with|via)\b)[a-z]+ )?([a-z]+s|people|staff)\b", lambda m: "n " + (root(A, m[2].lower()) if m[2].lower() != "people" else "people"), lambda m: int(m[1]))
+    take(r"(?<![\w.])(\d+)\+? (?:(?!(?:of|or|and|to|in|on|at|per|for|by|is|are|the|as|from|with|via)\b)([a-z]+) )?([a-z]+s|people|staff)\b", lambda m: "n " + (m[2].lower() + " " if m[2] else "") + (root(A, m[3].lower()) if m[3].lower() != "people" else "people"), lambda m: int(m[1]))
     return out, s
 
 
@@ -122,7 +122,7 @@ class Clashes:
                     also = names(self.A, " " + part.strip()[:1].lower() + part.strip()[1:], self.own)
                 e = Claim()
                 e.at, e.kind, e.value, e.shown = k, kind, value, shown
-                e.clause = c | ({kind[2:]} if kind[:2] in ("n ", "v ") else set())
+                e.clause = c | (set(kind[2:].split()) if kind[:2] in ("n ", "v ") else set())
                 e.whole = [e.clause | q for q in seen]
                 e.names = also
                 mine.append(e)

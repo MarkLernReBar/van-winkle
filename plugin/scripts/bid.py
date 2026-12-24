@@ -725,7 +725,7 @@ def rfp(o):
         if J.get("due"):
             print(f"Set now: due {J['due']}" + (f", questions by {B['ask_by']}" if B.get("ask_by") else "") + ". If these change that, set it again")
         else:
-            print(f"Set them with: rfp --add {J['name']} --due 2027-01-31 --ask-by 2027-01-10")
+            print(f"Set them with: rfp --add {J['name']} --due YYYY-MM-DD --ask-by YYYY-MM-DD")
     for d, what, about in ((o.due and J["due"], "due", DUE), (o.ask_by and B["ask_by"], "ask-by", ASK)):
         if d:
             print(f"--{what} {written(B, d, about)}")

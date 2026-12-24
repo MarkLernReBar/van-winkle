@@ -14,7 +14,7 @@ import clash
 import files
 from files import Bad, letter
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 MILD = {"yes", "no", "partial", "partially", "partly", "n/a", "na", "not applicable", "y", "n"}
 VERB = r"(?:do|does|did|is|are|was|were|has|have|had|can|could|will|would|may|should|must|shall)\b"
 NOBODY = "nobody yet"
@@ -522,6 +522,8 @@ def passed(s):
 
 def theirs_only(x):
     """The sentence of an answer that was true for the one customer it was written for: their price, their start date, their contract."""
+    if re.search(r"\b(?:our|my) (?:\w+ ){0,2}(?:account (?:manager|executive|team|rep\w*)|success manager|project (?:manager|team|lead)|point of contact|contact)\b|\bassigned to (?:us|our)\b", x["q"], re.I):
+        return x["a"]
     for l in sentences(x["a"]):
         t = re.sub(r"\b[A-Z]{2,}[- /]*\d[\d.:]*|\b24x7\b|\d+(?:\.\d+)? ?(?:%|percent\b|(?:- ?)?(?:(?:business|working|calendar) )?" + UNIT + r"s?\b)", " ", canon(l))
         if "{customer}" in t and (re.search(r"\d\d|[$€£]", t) or re.search(r"\b(?:since|references?|similar (?:customers|clients)|agreed|under contract|contracted|discount\w*|fees?|pric\w+|pays?|paid|seats?|renew\w*|signed|account manager|statement of work|SOW|MSA)\b", t, re.I)):
@@ -2981,13 +2983,17 @@ def next_(o):
     print(f"MORE: {left} still to do after these" if left > 0 else "That is all of them" if L else "Nothing left to do")
 
 
+# recovery time and recovery point, high and low severity: alike in words, and never the same number
+ASK_APART = clash.APART + [("time", "point"), ("rest", "transit"), ("response", "resolution")]
+
+
 def uneven(J, b):
     """Answers in the same questionnaire that contradict each other."""
     L = [(q, set(words(q["q"])), set(re.findall(r"\w+", plainly(q["q"])))) for q in J["questions"] if q.get("answer") or q.get("pick")]
     out = []
     for i, j in near([w for _, w, _ in L], .6):
         (q, _, r), (p, _, s) = L[i], L[j]
-        why = "" if (r ^ s) & OPPOSITE else disagree({"a": q.get("answer", ""), "pick": q.get("pick")}, {"a": p.get("answer", ""), "pick": p.get("pick")})
+        why = "" if (r ^ s) & OPPOSITE or any({w, z} <= r ^ s for w, z in ASK_APART) else disagree({"a": q.get("answer", ""), "pick": q.get("pick")}, {"a": p.get("answer", ""), "pick": p.get("pick")})
         if why:
             out.append((q["n"], p["n"], why))
     seen = {x[:2] for x in out}
@@ -3204,9 +3210,9 @@ def sheet(o):
 # "ok as is, nothing else": they agree with what we would say
 AGREES = re.compile(r"(?:\W*\b(?:ok(?:ay)?|yes|yep|yeah|yup|fine|good|great|perfect|correct|right|agreed?|approved?|confirmed?|sounds|looks|it'?s|that'?s|this|is|all|as|to go|no changes?|nothing (?:else|more|to add|to change)|unchanged|lgtm|for me|from me|by me|with me|thanks?|thank you|go ahead|(?:leave|keep) (?:it|this))\b)+\W*", re.I)
 # "Use the DR plan, the other number was wrong": meant for us, not for the customer
-ASIDE = re.compile(r"\b(?:can|could|would|will) (?:you|someone|somebody)\b|^\W*(?:please|pls|use (?!of\b)|take (?!s\b)|copy|see (?:the|my|our|above|below|attached)|check|ask|reuse|draft|write|shorten|say|tell them|make it|don'?t say|do not say|remove|change (?:it|this|the)|update (?:it|this|the)|(?:sorry|busy|no time)\b)|\b(?:the|your|this|that) (?:draft|other (?:number|answer|one|figure))\b|\b(?:don'?t|do not|didn'?t|have no|haven'?t) (?:have )?(?:the )?time\b|\?\W*$", re.I)
+ASIDE = re.compile(r"\b(?:can|could|would|will) (?:you|someone|somebody)\b|^\W*(?:please|pls|use (?!of\b)|take (?!s\b)|copy|see (?:the|my|our|above|below|attached)|check|ask|reuse|draft (?!\w+ (?:is|are)\b)|write (?!access|permission|protect|once)|shorten|say|tell them|make it|don'?t say|do not say|remove|change (?:it|this|the)|update (?:it|this|the)|(?:sorry|busy|no time)\b)|\b(?:the|your|this|that) (?:draft|other (?:number|answer|one|figure))\b|\b(?:don'?t|do not|didn'?t|have no|haven'?t) (?:have )?(?:the )?time\b|\?\W*$", re.I)
 # "as per our MSA", "the usual", "12 I think": short, and nothing a customer can use
-VAGUE = re.compile(r"^\W*(?:it'?s in|in the|as per|per (?:our|the|policy)|(?:the )?same (?:as|answer)|like (?:last|before)|(?:the )?usual|standard (?:terms|answer|language)|already|refer to|leave|skip|not in writing|call me|me\b|later|as (?:discussed|before|above|usual)|whatever|depends|tb[cda]\b)|\b(?:i think|i guess|i'?d say|i believe|probably|maybe|not sure|no idea|call me|ask me|or so|leave (?:it )?blank|last (?:year|time)|see attached|attached|as before|as usual|the usual)\b", re.I)
+VAGUE = re.compile(r"^\W*(?:it'?s in|(?:it'?s )?in the (?:\w+ )?(?:msa|sow|dpa|contract|agreement|handbook|manual|policy|draft|folder|drive|wiki|doc|document|file|sheet|portal|library)\b[^:;,]*$|(?:as )?per (?:our |the |my )?\w+\W*$|(?:the )?same (?:as|answer)\b(?!.*[:,]).*$|(?:the )?usual\b(?!.*(?:\b(?:is|are)\b|:))|standard (?:terms|answer|language)\W*$|already (?:answered|given|sent|said|covered|did|done|told|in)\b(?! place)|refer to (?!.*(?:\.\w{2,}\b|@))|leave (?:it|this|that|blank|empty|as)\b|skip(?:\W*$| (?:it|this|that)\b)|not in writing\W*(?:$|(?:call|ask)\b)|call me|me(?:\W*$|\W+(?:or|again|too|probably)\b)|later(?:\W*$| (?:today|this|on)\b)|as (?:discussed|before|above|usual)|whatever|depends(?:\W*$| on [^:;,]*$)|tb[cda]\b)|\b(?:i think|i guess|i'?d say|i believe|probably|maybe|not sure|no idea|call me|ask me|or so|leave (?:it )?blank|(?:as|like|from|did|said|say|sent|gave|told \w+) last (?:year|time)|see attached|as before|as usual)\b", re.I)
 
 
 def aside(s):
@@ -3260,6 +3266,9 @@ def back(o):
             continue
         if review:
             ok, new = s.get(r, 7).lower(), s.get(r, 8)
+            if q["state"] == "approved" and ok in ("changed", "") and new and gist(new) == gist(q.get("answer", "")):
+                left.append(f"#{num} already says that, and is approved")
+                continue
             if q["state"] == "approved" and (ok in ("no", "changed") or new):
                 hold(b, q, o.by, "", new or "No", "", f"It was approved by {q.get('by')} before that, and isn't any more. Settle it, then approve it again")
                 both.append(f"#{num} {q['flags'][-1]}")
@@ -3340,7 +3349,7 @@ def back(o):
             hold(b, q, o.by, pick, a, until, (f"But {off[0]}. " if off else "") + f"Make one answer of this and the draft with fill, from R{num} and the draft's own source, or keep the draft")
             both.append(f"#{num} {q['flags'][-1]}")
             continue
-        if not review and (aside(a) or a and AGREES.fullmatch(a) and q.get("text") and not re.match(r"\W*yes\b", a, re.I)):
+        if not review and (aside(a) or a and AGREES.fullmatch(a) and q.get("text") and not lean(pick) and not re.match(r"\W*yes\b", a, re.I) and not re.search(r"\b(?:confirm|agree|accept|acknowledge)", q["q"], re.I)):
             left.append(f"#{num} {o.by} wrote \"{short(a, 200)}\", which is for us and not for the customer. It still waits for an answer")
             continue
         d = {"n": q["n"], "from": ["new"]}
@@ -3607,7 +3616,7 @@ def keep(o):
             n["used again"] += 1
             continue
         t = next((x for x in src if x in b.twins(lq)), None)
-        if t and lean(t.get("pick"), t["a"]) in (lean(pick, a), "") and len(la) < .8 * len(t["a"]) and set(words(la)) <= set(words(t["a"] + " " + t["q"])) | {"yes", "no"}:
+        if t and lean(t.get("pick"), t["a"]) in (lean(pick, a), "") and len(la) < .8 * len(t["a"]) and set(words(la)) <= set(words(t["a"] + " " + t["q"])) | {"yes", "no"} and not (set(re.findall(r"\w+", plainly(la))) ^ set(re.findall(r"\w+", plainly(t["a"])))) & OPPOSITE:
             n["used again"] += 1
             short_.append(f"#{q['n']}")
             continue
