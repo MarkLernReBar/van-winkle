@@ -200,7 +200,7 @@ class Live(Case):
         self.say("u_p", 1, t="agree")
         self.down()
         q = self.job("m")[1]
-        self.assertEqual((q["state"], self.book().items[q["from"][0]]["by"]), ("draft", "Priya Nair"))
+        self.assertEqual((q["state"], q["from"], q["reply"]["by"]), ("draft", ["A1"], "Priya Nair"))
 
     def test_a_sign_in_without_a_name_is_not_guessed(self):
         self.say("u_x", 2, text="July 2025 to June 2026.")

@@ -21,7 +21,7 @@ def words(q):
 
 
 def warnings(A, b, J, q):
-    return [b.mask_all(x, J["customer"]) for x in q.get("flags", []) + (["matched by meaning, not by words: " + q["far"]] if q.get("far") else [])]
+    return [b.mask_all(x, J["customer"]) for x in q.get("flags", []) + (["matched by meaning, not by words: " + q["far"]] if q.get("far") else []) + [A.change(m) for m in b.moved(q)] + ["Also goes in column " + x for x in A.extra(q)]]
 
 
 def shown(A, b, J, q):
@@ -201,7 +201,7 @@ def back(A, b, J, path, o):
     st["seen"] = {k: v for k, v in names.items() if k in docs}
     st["versions"] = {k: d["version"] for k, d in docs.items() if (k == "info" or re.fullmatch(r"q\d+", k)) and isinstance(d.get("version"), int)}
     boss = docs.get("approver", {}).get("data", {}).get("id") or None
-    Qs = {str(q["n"]): q for q in J["questions"]}
+    Qs, called = {str(q["n"]): q for q in J["questions"]}, A.shelf(J)
     a, ok, nameless, bad, open_, lines = {}, {}, {}, [], [], []
     people = {k: d for k, d in docs.items() if k not in ("info", "approver") and not re.fullmatch(r"q\d+", k)}
     for uid, d in sorted(people.items()):
@@ -235,7 +235,17 @@ def back(A, b, J, path, o):
 
     def use(q, x):
         """Takes what someone said as the draft, checked like any other. Returns what is wrong with it."""
-        pick, text, until = (q.get("pick", ""), q.get("answer", ""), x.until) if x.t == "agree" else (x.pick, x.text, x.until)
+        if x.t == "agree":  # our draft stands, with its own source and warnings
+            q["reply"] = {"by": x.name, "on": str(A.today()), "pick": q.get("pick", ""), "text": q.get("answer") or q.get("pick", "")}
+            q["flags"] = [f for f in q.get("flags", []) if not f.startswith("waiting for ")]
+            q["state"] = "check" if q["flags"] else "draft"
+            for k in ("who", "why") + (() if q["flags"] else ("flags",)):
+                q.pop(k, None)
+            st["taken"][f"{x.uid}/{q['n']}"] = words(q)
+            st["told"].pop(str(q["n"]), None)
+            lines.append(f"#{q['n']} {x.name} confirmed our draft")
+            return None
+        pick, text, until = x.pick, x.text, x.until
         if until:
             try:
                 if not re.fullmatch(r"\d{4}-\d\d-\d\d", until):
@@ -249,6 +259,8 @@ def back(A, b, J, path, o):
             d["pick"] = pick
         elif pick:
             text = text or pick
+        if A.ASIDE.search(text):
+            return ["this reads as a note for us, not as an answer for the customer"]
         if text and (q.get("text") or listed):
             d["answer"] = text
         elif text:
@@ -259,7 +271,19 @@ def back(A, b, J, path, o):
         del b.items["new"]
         if mine:
             return [m.split(": ", 1)[-1] for m in mine]
-        _, i, old = A.add_item(b, b.mask(A.whole(q), J["customer"]), b.mask(text or pick, J["customer"]), pick, f"{x.name} said", on, by=x.name, until=until)
+        off = A.otherwise(b, q, text or pick, pick)
+        if off:  # not into the library before someone has settled it
+            for k in ("flags", "far"):
+                q.pop(k, None)
+            q.update({k: v for k, v in res.items() if v})
+            A.hold(b, q, x.name, pick, text, until, f"But {off[0]}")
+            q["from"], q["drawn"] = [f"R{q['n']}"], {}
+            st["taken"][f"{x.uid}/{q['n']}"] = words(q)
+            st["told"].pop(str(q["n"]), None)
+            lines.append(f"#{q['n']} TO SETTLE, and not in the library yet. {q['flags'][-1]}")
+            return None
+        lq, la, about = A.masked(b, called[q["n"]], text or pick, [J["customer"]])
+        _, i, old = A.add_item(b, lq, la, pick, f"{x.name} said", on, by=x.name, until=until, about=about)
         for k in ("answer", "pick", "from", "flags", "far", "who", "why", "by"):
             q.pop(k, None)
         q.update({k: v for k, v in res.items() if v})

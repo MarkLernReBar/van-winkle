@@ -786,7 +786,7 @@ def check(b, r, d, who=None):
             b.source(i)
     if x.get("meets") in ("yes", "partly") and x["kind"] in NEEDS and not x["from"] and not x.get("by"):
         raise Bad(f"\"{x['meets']}\" needs something behind it: \"from\" with an answer or document in the library, or \"by\" with the person who says so. Otherwise it is unknown, with an owner")
-    if x.get("by") and re.fullmatch(r"\W*(claude|ai|the assistant)\W*", str(x["by"]), re.I):
+    if x.get("by") and A.AI.fullmatch(str(x["by"])):
         raise Bad("by is a person")
     if x.get("meets") == "partly" and not x.get("need"):
         raise Bad("for partly, say in need what is missing")
@@ -1075,7 +1075,7 @@ def bid(o):
         advise(o, B, F)
         F = facts(b, J, B)
     if o.decide:
-        if not o.by or re.fullmatch(r"\W*(claude|ai|the assistant)\W*", o.by, re.I):
+        if not o.by or A.AI.fullmatch(o.by):
             raise Bad("a person decides. Say who: --by \"Sam Ortiz\"")
         if not (o.why or "").strip():
             raise Bad("say why, in their words: --why \"...\"")
@@ -1198,6 +1198,7 @@ def sheet(o, b, path, J, B):
 def back(o, b, path, J, B):
     if not o.by:
         raise Bad("say who filled it in: --by \"Dana Reyes\"")
+    o.by = A.signed(b, o.by)
     f = files.read(o.back)
     s = next((x for x in getattr(f, "sheets", []) if x.get(4, 1) == HEADS[0] and x.get(4, 4) == HEADS[3]), None)
     m = s and re.match(r"Sheet (\d+)", s.get(2, 1))

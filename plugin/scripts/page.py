@@ -16,8 +16,9 @@ def write(A, b, J, out):
                     src[i] = {"where": where, "old": old, "text": x["a"] if x else t, "by": (x or {}).get("by", "")}
                 except A.Bad:
                     src[i] = {"where": "retired since", "old": True, "text": "", "by": ""}
+    clash = b.clashes()
     data = {"name": b.cfg["name"], "today": str(A.today()), "job": J and {"customer": J["customer"], "due": J.get("due"), "sent": J.get("sent")}, "qs": qs, "src": src, "lib": lib,
-            "uneven": A.uneven(J) if J else [], "clash": [[x["id"], y["id"], w] for x, y, w in b.clashes()],
+            "uneven": A.uneven(J) if J else [], "clash": [[x["id"], y["id"], w] for x, y, w in clash], "said": {y["id"]: [y["q"], y["a"]] for p in clash for y in p[:2] if y.get("doc")},
             "docs": [{"title": d["title"], "on": d["on"], "due": b.due(d), "old": b.stale(d)} for d in b.docs.values()]}
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "look.css"), encoding="utf-8") as f:
@@ -62,7 +63,7 @@ now(){const c=of(['check']),w={};of(['ask']).forEach(q=>(w[q.who]=w[q.who]||[]).
  +(D.uneven.length?`<h2>These contradict each other</h2>${D.uneven.map(([a,b,y])=>`<p class="need">Questions ${a} and ${b}: ${E(y)}</p>`).join('')}`:'')+(c.length?`<h2>Look at these</h2>${c.map(row).join('')}`:'')+Object.entries(w).map(([k,L])=>`<h2>${E(k)} has ${N(L.length,'question')}</h2>${L.map(row).join('')}`).join('')+(c.length||Object.keys(w).length||D.uneven.length?'':`<p class="empty">${of(['open']).length?'Nothing is waiting for a person yet.':'Nothing left to look at.'}</p>`)},
 all(){return list(D.qs)},
 library(){const L=D.lib,item=x=>`<div class="qa" data-t="${E((x.q+' '+x.a).toLowerCase())}"><p class="no">${x.id}</p><p>${fill(x.q)}</p><div><p class="an">${x.pick&&x.pick!=x.a?`<span class="pick">${E(x.pick)}</span>`:''}${fill(x.a)}</p><span class="${x.old?'need':'who dim'}">${x.old?'Out of date since '+day(x.due):E(x.src)+', '+day(x.on)+(x.by?', checked by '+E(x.by):'')}</span></div></div>`;
- return(D.clash.length?`<h2>These disagree</h2>${D.clash.map(([a,b,w])=>`<p class="need">${E(w)}</p>${item(by[a])}${item(by[b])}`).join('')}`:'')+(D.docs.length?`<h2>Documents</h2>${D.docs.map(d=>`<p>${E(d.title)} <span class="${d.old?'need':'dim'}">${d.old?'out of date since '+day(d.due):'good until '+day(d.due)}</span></p>`).join('')}`:'')+`<h2>${N(L.length,'answer')}</h2><input class="find" type="search" placeholder="Search answers" aria-label="Search answers">`+[...L].sort((a,b)=>b.old-a.old).map(item).join('')}};
+ return(D.clash.length?`<h2>These disagree</h2>${D.clash.map(([a,b,w])=>`<p class="need">${E(w)}</p>${[a,b].map(i=>by[i]?item(by[i]):D.said[i]?`<div class="qa"><p class="no">${E(i)}</p><p>${E(D.said[i][0])}</p><div><p class="an">${E(D.said[i][1])}</p></div></div>`:'').join('')}`).join('')}`:'')+(D.docs.length?`<h2>Documents</h2>${D.docs.map(d=>`<p>${E(d.title)} <span class="${d.old?'need':'dim'}">${d.old?'out of date since '+day(d.due):'good until '+day(d.due)}</span></p>`).join('')}`:'')+`<h2>${N(L.length,'answer')}</h2><input class="find" type="search" placeholder="Search answers" aria-label="Search answers">`+[...L].sort((a,b)=>b.old-a.old).map(item).join('')}};
 const T=D.job?{now:'What is left',all:'Every question',library:'Library'}:{library:'Library'};
 function go(){const k=T[location.hash.slice(1)]?location.hash.slice(1):Object.keys(T)[0];
  $('nav').innerHTML=Object.entries(T).map(([i,t])=>`<a href="#${i}"${i==k?' aria-current="page"':''}>${t}</a>`).join('');$('main').innerHTML=P[k]();
