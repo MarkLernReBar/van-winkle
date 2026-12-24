@@ -4,7 +4,7 @@ The page's database, a collection each:
     job/info, job/approver, job/q1...   written only by the page's owner
     says/<sign-in>                      what one person said, which only that person can write
 """
-import hashlib, json, os, re, secrets, shutil
+import hashlib, json, os, re, secrets, shlex, shutil
 from datetime import datetime, timezone
 
 RULES = [{"path": "", "read": "interact", "write": "owner"}, {"path": "says", "read": "interact", "write": "self"}, {"path": "says/{self}", "read": "interact", "write": "interact"}]
@@ -219,7 +219,7 @@ def back(A, b, J, path, o):
         for k in ("answer", "pick", "from", "flags", "far", "who", "why", "by"):
             q.pop(k, None)
         q.update({k: v for k, v in res.items() if v})
-        q["from"] = [i]
+        q["from"], q["drawn"] = [i], b.drawn([i])
         st["taken"][f"{x.uid}/{q['n']}"] = words(q)
         st["told"].pop(str(q["n"]), None)
         count["in"] += 1
@@ -227,7 +227,7 @@ def back(A, b, J, path, o):
             lines.append(f"{i} CHANGED in the library, by {x.name}: was \"{A.short(old['a'])}\"")
 
     def approve(q, x):
-        q.update(state="approved", by=x.name, on=min(x.at[:10], str(A.today())))
+        A.approved(b, q, x.name, min(x.at[:10], str(A.today())))
         st["approved"][str(q["n"])] = {"id": x.uid, "name": x.name, "at": x.at, "words": words(q)}
         count["ok"] += 1
 
@@ -315,7 +315,7 @@ def back(A, b, J, path, o):
         if n in take:
             pickd = [c for c in fresh if take[n] in c.name.lower()]
             if len({what(c) for c in pickd}) != 1:
-                raise A.Bad(f"#{n}: " + ("say whose answer to take: " + ", ".join(f'--take "{n}:{c.name}"' for c in fresh) if fresh else "there is no answer on the page to take"))
+                raise A.Bad(f"#{n}: " + ("say whose answer to take: " + ", ".join("--take " + shlex.quote(f"{n}:{c.name}") for c in fresh) if fresh else "there is no answer on the page to take"))
             pickd = pickd[0]
         elif yes and yes[1]:
             pickd = yes[1]
@@ -377,6 +377,6 @@ def back(A, b, J, path, o):
             for x in L:
                 print("  " + x)
     for uid, L in nameless.items():
-        print(f"NOT TAKEN IN: {A.many(len(L), 'answer')} from a sign-in whose name wasn't in the files, {uid}. Look the name up, or ask the user who it is, then --who \"{uid}=Their Name\"")
+        print(f"NOT TAKEN IN: {A.many(len(L), 'answer')} from a sign-in whose name wasn't in the files, {uid}. Look the name up, or ask the user who it is, then --who {shlex.quote(uid + '=Their Name')}")
     print(A.count(J))
     return 1 if bad or open_ or nameless else 0

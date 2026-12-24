@@ -25,6 +25,7 @@ For an RFP, read the whole document first and tell the user, briefly: the deadli
 `V open file.xlsx --customer "Meridian Health" --due 2027-01-08 --look`, check that the questions and columns are right, then without `--look`. If not: `V look file.xlsx`, then `--map "Sheet:q=B,choice=C,text=D,id=A,rows=5-80"` (`choice` is the Yes/No or dropdown column, `text` the explanation).
 A Google Sheet or Doc: download it as .xlsx or .docx, work on that, and upload the result.
 Compare the count with what you can see in the file, and look at what was `Read as headings`. A question nobody noticed is the one that loses the deal. Say which tabs were not taken. `THEIR RULE` is a length limit written in the document: `--limit "300 char"` enforces it.
+`THEY SENT ONE BEFORE` means this customer has asked before: what was approved then and is still true is drafted again already. Tell the user which questions are new and changed, and answer those. `status` lists what is `NOT WHAT THEY WERE TOLD BEFORE`: the user should know before the customer asks.
 
 A PDF, a web portal or pasted text: write the questions to a .json file, `[{"id": "1.1", "section": "Access", "q": "...", "options": ["Yes", "No"], "limit": [500, "char"]}]`, word for word and all of them, and open that. The result comes out as a Word file or a CSV to paste from.
 
@@ -65,7 +66,7 @@ A long questionnaire is many rounds of `next` and `fill`. Do all of them. Don't 
 
 `V status <job>` lists who owes what. For each person, `V sheet <job> "Priya Nair" --by-day 2027-01-04` makes a small Excel file with only their questions, the right dropdowns and room to answer. They need no Claude and no account. Set the date a few days before the deadline. Write one short message to go with each, and leave it as a draft in the user's mail or chat if that is connected; the user attaches the file and sends it. For one or two questions, a plain message is better than a file. If the colleagues have Claude accounts, one live page can replace all the sheets: see the live skill.
 
-When the file comes back: `V back <job> file.xlsx --by "Priya Nair"`. It checks the answers like any other, drafts them and keeps them in the library under that name. Go through what it did NOT take in, and pass on "ask Dana" to Dana. `--by` is whoever really filled it in.
+When the file comes back: `V back <job> file.xlsx --by "Priya Nair"`. It checks the answers like any other, drafts them and keeps them in the library under that name. Where there was a draft already, or a document says otherwise, both are kept and `status` shows them: make one answer of the two with `fill`, citing the reply as `"R12"` (12 is the question's number) next to the draft's own source, or ask. A note such as "use the DR plan" is for you to act on, never an answer. Go through what it did NOT take in, and pass on "ask Dana" to Dana. `--by` is whoever really filled it in.
 
 When they answer in words: `V add --q "the question" --a "what they said" --pick Yes --by "Priya Nair" --until 2027-06-30`, then `fill` from the new id. Add only what a person really told you, in their words. If the user answers in the chat, they are the `--by`.
 
@@ -75,9 +76,10 @@ Show the user, in this order: contradictions, everything under LOOK AT, then wha
 
 Approval is a person's: `V approve <job> 4 9 12 --by "Sam Ortiz"`, or `--clean` for every draft with nothing to look at (it leaves out those matched by meaning, which go by number). Run it only after the user has said yes to those, never on your own because the deadline is near. If the person who approves isn't here, `V sheet <job> "Sam Ortiz" --review` makes them a file with a Yes, Changed or No beside every draft (`--only 3 8 31` for the ones that person can judge: security to the security lead, prices to sales), and `V back` takes it in, approvals included. If the user is away, stop with everything as drafts, make the sheets, and leave them the list to approve.
 Someone who says "looks good" to the clean ones hasn't approved the flagged ones: name them.
+An approval is of those words and of what they rest on. If a source changes afterwards, `status` shows old and new under `CHANGED SINCE IT WAS WRITTEN`, and the answer can't be approved, exported or kept: write it again with `fill --over`. `approve 4 --over` is only for when a person has seen the change and says the answer still holds.
 
 ## 6. Send it back
 
-`V export <job>` fills their original file, reads it back, and leaves everything else in it alone. It writes only approved answers and lists what is blank. `--draft` includes the rest, for a look. Tell the user where the file is, what is blank, and what it can't do for them: upload it, attach the evidence they asked for, sign it.
+`V export <job>` fills their original file, reads it back, and leaves everything else in it alone. It writes only approved answers and lists what is blank. `--draft` includes the rest, for a look, and puts DRAFT in the file's name: leave it there. Tell the user where the file is, what is blank, and what it can't do for them: upload it, attach the evidence they asked for, sign it.
 
-Then `V keep <job>`, so the next one is faster, and tell them which answers changed from before.
+Then `V keep <job>`, so the next one is faster, and tell them which answers changed from before, and which were `NOT KEPT` because something newer is in the library.
