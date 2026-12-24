@@ -22,6 +22,12 @@ In Claude Code:
 
 Then say **"set up Van Winkle"** and hand over two or three questionnaires you've already answered. Then: "answer this one".
 
+## Before you answer: should you bid?
+
+Give Claude a long RFP and ask "should we bid on this?" It lists every requirement in the buyer's own words, with the section it came from, and checks each one against your library. You get a page with the days left, the musts you don't meet or can't show, where the points are and what to ask the buyer, and an Excel sheet your team can fill in and hand back. Claude says what it would do and why, and never guesses at your chance of winning. One of you decides, and that is written down. If you bid, the list shows what your answers cover.
+
+The script finds most requirements, not all. In two tenders it had never seen it found 66% and 78% of those a careful reader did, and it was improved afterwards. So Claude also reads what the script passed over, and someone on your team should read the RFP too.
+
 ## What it works with
 
 - **Questionnaires:** .xlsx, .xlsm, .docx and .csv, with dropdowns, tick boxes, or a column each for Yes, No and N/A. A Google Sheet or Doc works once downloaded as Excel or Word. PDFs and portals: Claude copies the questions and you paste the answers.

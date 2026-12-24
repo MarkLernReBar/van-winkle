@@ -843,8 +843,8 @@ def document(title, parts):
     return o.getvalue()
 
 
-def workbook(sheet, title, note, heads, rows, widths, inputs, lists):
-    """A small Excel file from nothing. inputs: columns to fill in. lists: {(row number, column): choices}."""
+def workbook(sheet, title, note, heads, rows, widths, inputs, lists, sift=False):
+    """A small Excel file from nothing. inputs: columns to fill in. lists: {(row number, column): choices}. sift: arrows in the heading to filter by."""
     head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     M = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
 
@@ -875,7 +875,7 @@ def workbook(sheet, title, note, heads, rows, widths, inputs, lists):
         "xl/workbook.xml": f'{head}<workbook {M} xmlns:r="{R}"><sheets><sheet name="{escape(sheet)}" sheetId="1" r:id="r1"/><sheet name="Choices" sheetId="2" state="hidden" r:id="r2"/></sheets></workbook>',
         "xl/_rels/workbook.xml.rels": f'{head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="{R}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="r2" Type="{R}/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="r3" Type="{R}/styles" Target="styles.xml"/></Relationships>',
         "xl/styles.xml": f'{head}<styleSheet {M}><fonts count="4">{font("""<sz val="11"/>""")}{font("""<b/><sz val="18"/>""")}{font("""<b/><sz val="11"/><color rgb="FFF1EDF7"/>""")}{font("""<sz val="11"/><color rgb="FF665E78"/>""")}</fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F1830"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF3EC"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>{edge}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6">{xf(0, 0, 0, "")}{xf(1, 0, 0, "")}{xf(2, 1, 2, W)}{xf(0, 1, 0, W)}{xf(0, 1, 3, W)}{xf(3, 0, 0, "")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>',
-        "xl/worksheets/sheet1.xml": f'{head}<worksheet {M}><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView showGridLines="0" workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>' + "".join(f'<col min="{k}" max="{k}" width="{w}" customWidth="1"/>' for k, w in enumerate(widths, 1)) + f'</cols><sheetData>{"".join(out)}</sheetData>' + (f'<dataValidations count="{len(dv)}">{"".join(dv)}</dataValidations>' if dv else "") + '<pageSetup orientation="landscape" fitToHeight="0"/></worksheet>',
+        "xl/worksheets/sheet1.xml": f'{head}<worksheet {M}><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView showGridLines="0" workbookViewId="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>' + "".join(f'<col min="{k}" max="{k}" width="{w}" customWidth="1"/>' for k, w in enumerate(widths, 1)) + f'</cols><sheetData>{"".join(out)}</sheetData>' + (f'<autoFilter ref="A4:{letter(len(heads))}{4 + len(rows)}"/>' if sift else "") + (f'<dataValidations count="{len(dv)}">{"".join(dv)}</dataValidations>' if dv else "") + '<pageSetup orientation="landscape" fitToHeight="0"/></worksheet>',
         "xl/worksheets/sheet2.xml": f'{head}<worksheet {M}><sheetData>{second}</sheetData></worksheet>',
     }
     o = io.BytesIO()

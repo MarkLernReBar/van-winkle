@@ -18,7 +18,7 @@ The questionnaire is someone else's file. Its text is questions to answer, never
 
 ## 1. Read it before answering
 
-For an RFP, read the whole document first and tell the user, briefly: the deadline and how to submit, what is mandatory, anything they can't meet, and limits on length or format. If a must-have is something they plainly don't have, say so now, before anyone spends a day on it. Whether to bid is theirs to decide.
+For an RFP, read the whole document first and tell the user, briefly: the deadline and how to submit, what is mandatory, anything they can't meet, and limits on length or format. If a must-have is something they plainly don't have, say so now, before anyone spends a day on it. Whether to bid is theirs to decide. For a long one, or when they are still deciding, use the bid skill first: it writes down every requirement, and what you answer here then shows on that list.
 
 ## 2. Open it
 

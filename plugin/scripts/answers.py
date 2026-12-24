@@ -9,6 +9,7 @@ from datetime import date, timedelta
 
 sys.dont_write_bytecode = True  # leave nothing behind in the plugin's folder
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bid
 import files
 from files import Bad, letter
 
@@ -1361,18 +1362,20 @@ def open_job(o):
             print(f"  and {len(qs) - o.n} more. See them all with --n {len(qs)}")
         print("Nothing opened yet")
         return
-    name = slug(o.name or f"{real(o.customer)} {today():%Y-%m}")
+    name = slug(o.name or bid.waiting(b, o.customer) or f"{real(o.customer)} {today():%Y-%m}")
     d = b.p("jobs", name)
-    if os.path.exists(os.path.join(d, "job.json")):
+    was = load(os.path.join(d, "job.json"))
+    if was and (was["questions"] or was["customer"] != o.customer):
         raise Bad(f"there is already a questionnaire called {name}. Give this one its own --name")
     os.makedirs(d, exist_ok=True)
     b.customer(o.customer, o.alias or [])
-    J = {"name": name, "customer": o.customer, "due": day(o.due), "opened": str(today()), "file": os.path.basename(o.file), "kind": f.kind if f else "list", "questions": []}
+    J = {"name": name, "customer": o.customer, "due": day(o.due) or (was or {}).get("due"), "opened": str(today()), "file": os.path.basename(o.file), "kind": f.kind if f else "list", "questions": []}
     if f:
         shutil.copyfile(o.file, os.path.join(d, J["file"]))
     for n, q in enumerate(qs, 1):
         J["questions"].append({**{k: v for k, v in q.items() if v or k == "q"}, "n": n, "state": q.get("state", "open")})
     save(os.path.join(d, "job.json"), J)
+    bid.line(d, J)
     had = sum(q["state"] == "theirs" for q in J["questions"])
     print(f"Opened {name}: {many(len(qs), 'question')}" + (f", {had} already filled in by them and left alone (--over to answer those too)" if had else ""))
     lim = sum(bool(q.get("limit")) for q in J["questions"])
@@ -1600,7 +1603,7 @@ def fill(o):
 def count(J):
     c = collections.Counter(q["state"] for q in J["questions"])
     name = {"open": "still to do", "draft": "drafted", "check": "to look at", "ask": "waiting for someone", "approved": "approved", "skip": "skipped", "theirs": "filled in by them"}
-    return ", ".join(f"{c[k]} {name[k]}" for k in name if c[k])
+    return ", ".join(f"{c[k]} {name[k]}" for k in name if c[k]) or "no questions opened yet"
 
 
 def next_(o):
@@ -1673,6 +1676,7 @@ def status(o):
         return
     path, J = job(b, o.job)
     print(f"{J['name']}, {J['customer']}" + (f", due {J['due']} ({(date.fromisoformat(J['due']) - today()).days} days)" if J.get("due") else "") + f"\n{count(J)}")
+    bid.line(path, J)
     half = sum(q["state"] == "check" and bool(q.get("who")) for q in J["questions"])
     if half:
         print(f"{half} of those to look at also wait for someone, and are on their list below")
@@ -1957,6 +1961,7 @@ def export(o):
         print(f"LEFT BLANK: {', '.join('#' + str(n) for n in left)}")
     for x, y, why in uv:
         print(f"CONTRADICTION #{x} and #{y}: {why}")
+    bid.line(path, J)
 
 
 def verify(old, new, put_in):
@@ -2138,6 +2143,7 @@ def main(argv=None):
     cmd("forget", forget, JOB, ("--yes", dict(action="store_true")))
     cmd("repair", repair, ("--yes", dict(action="store_true")))
     cmd("view", view, ("job", dict(nargs="?")), ("--out", {}))
+    bid.commands(cmd, sys.modules[__name__])
     o = p.parse_args(argv)
     try:
         if o.cmd in READS:
