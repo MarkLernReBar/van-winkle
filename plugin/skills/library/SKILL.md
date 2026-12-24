@@ -11,7 +11,7 @@ description: >
 
 `V` is `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/answers.py" --dir <folder with vanwinkle.json>`.
 
-`V upkeep` lists what disagrees, what is out of date and what will be soon. An answer is good for 12 months from the day it was last sent or checked, or to its `--until` date.
+`V upkeep` (`--n 100` for more than the first 20 of each) lists what disagrees, what is out of date and what will be soon. An answer is good for 12 months from the day it was last sent or checked, or to its `--until` date.
 
 **Work it in this order:** disagreements, then out-of-date answers that come up often, then the rest. Group them by the person who would know and write that person one message, each answer quoted, asking "still true?". Never check an answer yourself: only a person can say it is still true.
 

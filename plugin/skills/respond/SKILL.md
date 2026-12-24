@@ -51,6 +51,9 @@ A PDF, a web portal or pasted text: write the questions to a .json file, `[{"id"
 - **Part known, part not?** Draft what a source covers and add `ask` and `why` to the same entry. If the pick is the unknown part, choose the one a source supports today, or leave `pick` out and ask for it. The draft is kept, and the missing part goes on that person's sheet.
 - **A Yes/No column beside "How many staff do you have?"** Leave `pick` out where `next` says you may. Don't put N/A next to a real answer.
 - **`note` or `ask`?** A `note` is seen by whoever approves. A question for a colleague goes in `ask` and `why`, or it never reaches their sheet.
+- **"See section 4 of our manual" is no answer for a customer**, who doesn't have it. Say in a sentence what the source itself says (its question and its Yes or No), nothing more, and put "backed only by a pointer to the manual" in `note`.
+- **Every row has to have a tick?** Some forms insist. Then don't leave the pick out: put N/A if the form offers it, with the real answer beside it, and tell the approver.
+- **One product or the whole company?** A library can hold both. Cite the answer with the scope they asked about, and when `status` says it is contradicted by a near twin, have a person settle it.
 - `more` fills the other columns `next` lists as "also", such as an evidence link or who owns a control. Only with what the user or a source gave you: never make up a link.
 - `{customer}` in an answer becomes this customer's name.
 

@@ -195,6 +195,12 @@ class Forms(Case):
         self.assertIn("other way round", J[3]["flags"][0])
         self.assertTrue(J[2]["far"])  # found by reading the list, so it has to be seen before it is approved
 
+    def test_a_twin_that_disagrees_is_named(self):
+        self.run_("add", "--q", "Is all customer data encrypted at rest today?", "--a", "No, not yet.", "--pick", "No", "--by", "Lee")
+        self.run_("open", F("crosses.xlsx"), "--customer", "Meridian", "--name", "m")
+        self.fill("m", {"n": 1, "pick": "Yes", "answer": "AES-256 for all of it.", "from": ["A1"]})
+        self.assertIn("contradicted by A2", self.job("m")[1]["flags"][0])
+
     def test_instructions_are_not_questions(self):
         for s in ("Please complete all sections below and return to us", "Please answer all questions.", "Return the completed form by Friday"):
             self.assertFalse(files.asks(s), s)

@@ -518,7 +518,20 @@ class Book:
             for k in where.get(w, ()):
                 n[rows[k][0]] += rare(w)
         top = max((v for i, v in n.items() if i in self.items), default=0)
-        return [self.items[i] for i, v in n.most_common() if i in self.items and v >= .45 * top]
+        L = sorted((i for i, v in n.items() if i in self.items and v >= .45 * top), key=lambda i: (-n[i], len(self.items[i]["q"])))
+        return [self.items[i] for i in L]
+
+    def against(self, x):
+        """Live answers that disagree with this one on nearly the same question."""
+        rows, _, _, where = self.index()
+        q = set(words(x["q"]))
+        raw = lambda s: set(re.findall(r"\w+", plainly(s)))
+        out = []
+        for k in {k for w in q for k in where.get(w, ())}:
+            i, _, v = rows[k]
+            if i != x["id"] and v and len(q & v) / len(q | v) >= .6 and i in self.items and not (raw(x["q"]) ^ raw(self.items[i]["q"])) & OPPOSITE and disagree(x, self.items[i]):
+                out.append(i)
+        return sorted(out, key=lambda i: int(i[1:]))
 
     def clashes(self):
         """Pairs of live answers to nearly the same question that don't agree."""
@@ -1046,7 +1059,7 @@ def import_(o):
     c, clash = collections.Counter(), []
     for q, a, p, on, m in sorted(got, key=lambda g: g[3]):  # the newest last, so that it wins
         what, i, old = add_item(b, q, a, p, m["src"] or f"From {o.source}", on, **{k: v for k, v in m.items() if k not in ("also", "src")})
-        c[what] += 1
+        c["tie" if what == "changed" and on == old["on"] else what] += 1
         if what in ("changed", "older"):
             clash.append((i, old, a, on == old["on"]))
             if on == old["on"]:
@@ -1055,14 +1068,14 @@ def import_(o):
             have = {same(y) for y in [b.items[i]["q"]] + b.items[i].get("also", [])}
             b.write(i, also=b.items[i].get("also", []) + [y for y in dict.fromkeys(m["also"]) if same(y) not in have])
     b.commit()
-    print(f"Imported {c['new']} new, {c['same']} already known, {c['changed']} replaced by a later answer to the same question, {c['older']} older than what is here and left out" + "".join(f", {v} {k}" for k, v in n.items() if v))
+    print(f"Imported {c['new']} new, {c['same']} already known, {c['changed']} replaced by a later answer to the same question, {c['older']} older than what is here and left out" + (f", {c['tie']} with a second answer from the same day" if c["tie"] else "") + "".join(f", {v} {k}" for k, v in n.items() if v))
     old = sum(b.stale(x) for x in b.live())
     if old:
         print(f"{old} in the library are out of date by now. See them with: upkeep")
     if odd:
         print(f"{many(len(odd), 'answer')} still have a blank such as [name] in them, and can't be used until someone fixes them: " + "; ".join(short(q, 50) for q in odd[:4]))
     for i, y, a, tie in clash[:12]:
-        print(f"TWO ANSWERS{' FROM THE SAME DAY, ask which is right,' if tie else ', the newer one kept,'} {i} {short(y['q'], 80)}\n   {y['on']}: {short(y['a'])}\n   the other: {short(a)}")
+        print(f"TWO ANSWERS{' FROM THE SAME DAY, ask which is right,' if tie else ', the newer one kept,'} {i} {short(y['q'], 80)}\n   kept: {short(b.items[i]['a'])}\n   not kept: {short(y['a'] if same(b.items[i]['a']) != same(y['a']) else a)}")
     if len(clash) > 12:
         print(f"and {len(clash) - 12} more")
 
@@ -1158,8 +1171,8 @@ def edit(o):
 
 def show_source(b, i, exact=False, q=None, room=700):
     t, where, old, x = b.source(i)
-    loose, exact = exact == "loose", exact is True
-    tag = ("LOOSE, may have nothing to do with it, " if loose else "") + ("SAME QUESTION, " if exact else "") + where + (f", checked by {x['by']}" if x and x.get("by") else "") + (", OUT OF DATE" if old else "")
+    loose, part, exact = exact == "loose", exact == "part", exact is True
+    tag = ("LOOSE, may have nothing to do with it, " if loose else "SHARES SOME WORDS, " if part else "") + ("SAME QUESTION, " if exact else "") + where + (f", checked by {x['by']}" if x and x.get("by") else "") + (", OUT OF DATE" if old else "")
     print(f"  {i} ({tag})")
     if x:
         if not exact:
@@ -1235,6 +1248,8 @@ def upkeep(o):
     c = b.clashes()
     dd = [(i, d) for i, d in b.docs.items() if b.stale(d)]
     print(f"{many(len(L), 'answer')}, {many(len(b.docs), 'document')}. {len(old)} out of date, {len(soon)} due within 45 days, {many(len(c) + sum(bool(x.get('doubt')) for x in L), 'pair')} found that disagree (only near-identical questions are compared)")
+    if len(c) > o.n:
+        print(f"Showing {o.n} of them. All: upkeep --n {len(c)}")
     for x, y, why in c[:o.n]:
         print(f"DISAGREE {why}\n  {x['id']} {x['on']} {short(x['q'], 80)}: {short(x['a'], 90)}\n  {y['id']} {y['on']} {short(y['q'], 80)}: {short(y['a'], 90)}")
     for x in L:
@@ -1486,6 +1501,9 @@ def check(b, J, q, d, bad):
                 flags.append(f"{x['id']} said {it} to this same question")
         elif me and it and {me, it} == {"yes", "no"} and x is items[0] and pick and x.get("pick"):
             flags.append(f"{x['id']} says {it} and this says {me}. Right only if they ask it the other way round")
+        els = b.against(x) if x["id"] in b.items and x is items[0] else []
+        if els:
+            flags.append(f"{x['id']} is contradicted by {', '.join(els[:3])}{f' and {len(els) - 3} more' if len(els) > 3 else ''}, which answer{'s' if len(els) == 1 else ''} nearly the same question")
     if a and not all(same(a) == same(named(x["a"], J["customer"])) for x in items[:1]):
         mine, theirs = set(words(a)), set(words(" ".join(texts)))
         if len(mine) >= 6 and len(mine - theirs) / len(mine) > .5:
@@ -1655,6 +1673,9 @@ def status(o):
         return
     path, J = job(b, o.job)
     print(f"{J['name']}, {J['customer']}" + (f", due {J['due']} ({(date.fromisoformat(J['due']) - today()).days} days)" if J.get("due") else "") + f"\n{count(J)}")
+    half = sum(q["state"] == "check" and bool(q.get("who")) for q in J["questions"])
+    if half:
+        print(f"{half} of those to look at also wait for someone, and are on their list below")
     who = collections.defaultdict(list)
     for q in J["questions"]:
         if owes(q):
@@ -1725,7 +1746,7 @@ def sheet(o):
             if (q.get("options") or q.get("choice")) and not no_pick(q):
                 lists[r, 4] = q.get("options") or q.get("hint") or ["Yes", "No", "Partial", "N/A"]
             cap = f"\n(at most {q['limit'][0]} {q['limit'][1]}s)" if q.get("limit") else ""
-            rows_.append([str(q["n"]), q["q"] + cap, b.mask_all((f"We would say: {q['answer']}\nPlease confirm or add: " if q.get("answer") else "") + q.get("why", ""), J["customer"]), "", "", ""])
+            rows_.append([str(q["n"]), q["q"] + cap, b.mask_all((f"We would say: {q['answer']}\nPlease confirm or add: " if q.get("answer") else "") + ("" if same(q.get("why", "")) == same(q["q"]) else q.get("why", "")), J["customer"]), "", "", ""])
         note = due + "Fill in the shaded cells. Write it the way the customer should read it. If you don't know, say who would. Save the file and send it back."
         data = files.workbook("Questions", f"{J['customer']}: {many(len(L), 'question')} for {o.who}", note, ASK, rows_, [6, 52, 42, 12, 62, 16], (4, 5, 6), lists)
     out = o.out or os.path.join(path, f"{'Review' if o.review else 'Questions'} for {o.who}, {J['customer']}.xlsx".replace("/", "-"))
