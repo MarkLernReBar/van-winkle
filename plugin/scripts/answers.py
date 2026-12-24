@@ -4,7 +4,7 @@
 A folder of text files: vanwinkle.json (who you are, who knows what), library.jsonl (every answer, change by change),
 sources/ (policies and documents, as text) and jobs/ (one folder per questionnaire, with the customer's own file).
 Python 3.8+, standard library only. It opens no network connection."""
-import argparse, collections, csv, hashlib, html, io, json, math, os, re, shutil, sys, time, unicodedata
+import argparse, collections, csv, functools, hashlib, html, io, itertools, json, math, os, re, shutil, sys, time, unicodedata
 from datetime import date, timedelta
 
 sys.dont_write_bytecode = True  # leave nothing behind in the plugin's folder
@@ -127,7 +127,7 @@ def no_pick(q):
     s = q["q"].strip().lower()
     if re.search(r"(?:^|[.?!:;,]\s+(?:and |or |if so,? )?)" + VERB, s) or re.search(r"\bwhether\b", s):
         return False
-    return bool(re.match(r"(?:please )?(?:describe|list|explain|state|name|give|provide|specify|outline|summari[sz]e)\b", s) or re.search(r"(?:^|[.?!:;,]\s+|^(?:in|at|for|to|from|by|on|with|under|within) )(?:what|which|where|when|who|how|why)\b", s) and s.endswith("?"))
+    return bool(re.match(r"(?:please )?(?:describe|list|explain|state|name|give|provide|specify|outline|summari[sz]e)\b", s) or re.search(r"(?:^|[.?!:;,]\s+|^(?:in|into|at|for|to|from|by|on|of|with|under|within|after|before|until|during|over|through|per|since|against|between|about) )(?:what|which|where|when|who|how|why)\b", s) and s.endswith("?"))
 
 
 def heading_picks(s):
@@ -190,31 +190,87 @@ def words(s):
     return [stem(w) for w in re.findall(r"\w+", plainly(s)) if w not in STOP]
 
 
-COUNT = {w: str(i) for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve".split()) if i > 1}
-COUNT.update(fifteen="15", twenty="20", thirty="30", sixty="60", ninety="90")
+COUNT = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()) if i > 1}
+COUNT.update(zip("twenty thirty forty fifty sixty seventy eighty ninety".split(), range(20, 100, 10)))
+COUNT.update({f"{t}-{w}": COUNT[t] + i for t in "twenty thirty forty fifty sixty seventy eighty ninety".split() for i, w in enumerate("one two three four five six seven eight nine".split(), 1)})
 UNIT = r"(second|minute|hour|day|week|month|quarter|year)"
+LONG = dict(second=1, minute=60, hour=3600, day=86400, week=604800, month=1, quarter=3, year=12)  # the last three in months
 MONTHS = "January February March April June July August September October November December".split()
-COMMON = set("IT HR OK FAQ CEO CTO CFO CISO COO CIO VP PDF RFP RFI NA N/A US USA UK EU ID URL TBC AM PM II III IV AND OR NOT NO YES THE ALL".split())
+MON = r"(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b\.?"
+DATE = re.compile(r"\b(?:(\d{4})-(\d\d)-(\d\d)|(\d{1,2})(?:st|nd|rd|th)?(?: of)? " + MON + r",? (\d{4})|" + MON + r" (\d{1,2})(?:st|nd|rd|th)?,? (\d{4})|" + MON + r",? (\d{4}))\b")
+MONEY = {"US$": "USD", "C$": "CAD", "CA$": "CAD", "A$": "AUD", "NZ$": "NZD", "$": "$", "€": "EUR", "£": "GBP"}
+CASH = r"(?:(?:US|CA?|A|NZ)?\$|[€£]|\b(?:USD|CAD|AUD|NZD|EUR|GBP|CHF)\b)"
+COMMON = set("IT HR OK FAQ VP PDF RFP RFI NA N/A US USA UK EU ID URL TBC AM PM II III IV AND OR NOT NO YES THE ALL SAAS SLA KPI SMS".split())
+PLAIN = set("CEO CTO CFO CISO COO CIO RTO RPO MFA SSO BYOK SIEM DPO NDA DPA BAA BCP DR API VPN CI CD QA PII PHI SOP SME ISMS BYOD DDOS".split())  # what a thing is called, not a claim about it
+
+
+def dated(m):
+    """What a match of DATE says, as 2027-06-30 or 2027-06."""
+    mon = next((x for x in (m[5], m[7], m[10]) if x), "")
+    k = f"{'jan feb mar apr may jun jul aug sep oct nov dec'.split().index(mon[:3].lower()) + 1:02}" if mon else m[2]
+    d = m[3] or m[4] or m[8]
+    return f"{m[1] or m[6] or m[9] or m[11]}-{k}" + (f"-{int(d):02}" if d else "")
+
+
+def canon(s):
+    """The same text with numbers, spans and dates written one way."""
+    s = re.sub("[\u2010-\u2015]", "-", unicodedata.normalize("NFKC", str(s)))
+    s = re.sub(r"(?m)^\s*(\(?\d{1,2}[.)]|[-•*])\s+", "", s)
+    s = re.sub(r"(?<=\d),(?=\d{3}\b)", "", s)
+    s = DATE.sub(lambda m: f" @{dated(m)} ", s)
+    s = re.sub(r"\b(" + "|".join(sorted(COUNT, key=len, reverse=True)).replace("-", "[- ]") + r")\b", lambda m: str(COUNT[m[0].lower().replace(" ", "-")]), s, flags=re.I)
+    s = re.sub(r"\b(?:one(?= " + UNIT + r"\b)|a(?= hundred\b| thousand\b))", "1", s, flags=re.I)
+    s = re.sub(r"\b(?<!well )(within|after|in|under) an? " + UNIT + r"\b", r"\1 1 \2", s, flags=re.I)
+    s = re.sub(r"\b(per|each|every) (?:calendar|full|single|whole) " + UNIT, r"\1 \2", s, flags=re.I)
+    s = re.sub(r"\ba fortnight\b", "2 weeks", s, flags=re.I)
+    s = re.sub(r"\b(?:a )?couple of\b", "2", s, flags=re.I)
+    s = re.sub(r"\b(?:(\d+)|a) dozen\b", lambda m: str(12 * int(m[1] or 1)), s, flags=re.I)
+    for a, b in (("US|American", "USD"), ("Canadian", "CAD"), ("Australian", "AUD")):
+        s = re.sub(r"\b(?:" + a + r") dollars\b", b, s)
+    big = lambda k: {"h": 100, "t": 1000, "k": 1000, "m": 10 ** 6, "b": 10 ** 9}[k[0].lower()]
+    s = re.sub(r"\b(\d+(?:\.\d+)?)[ -]?(hundred|thousand|million|billion|bn)\b", lambda m: f"{float(m[1]) * big(m[2]):.12g}" if big(m[2]) * float(m[1]) < 1e12 else m[0], s, flags=re.I)
+    s = re.sub("(" + CASH + r" ?)(\d+(?:\.\d+)?) ?(k|m|mm|b)\b", lambda m: f"{m[1]}{float(m[2]) * big(m[3]):.12g}", s, flags=re.I)
+    s = re.sub(r"\b24 ?[/x] ?7\b|\b24 hours a day,? (?:and )?7 days a week\b|\b(?:a?round[- ]the[- ]clock)\b", "24x7", s, flags=re.I)
+    s = re.sub(r"\b(\d{1,2})(?::(\d\d))? ?([ap])\.?m\b\.?", lambda m: f"{int(m[1]) % 12 + 12 * (m[3] in 'pP')}:{m[2] or '00'}", s, flags=re.I)
+    s = re.sub(r"\b0(\d:\d\d)\b", r"\1", s)
+    s = re.sub(r"\b(\d+) ?(h|hrs?|mins?|secs?|yrs?|mths?)\b", lambda m: f"{m[1]} " + {"h": "hour", "m": "minute", "s": "second", "y": "year"}.get(m[2][0].lower() if m[2].lower()[:2] != "mt" else "", "month"), s, flags=re.I)
+    s = re.sub(r"\bISO/IEC\b", "ISO", s)
+    s = re.sub(r"\b([A-Z]{2,})(?=\d)", r"\1 ", s)
+    s = re.sub(r"\b(Type|Tier|Level|Class|Phase|Stage) (I{1,3}|IV|V|[1-5])\b", lambda m: f"{m[1]}_{dict(I=1, II=2, III=3, IV=4, V=5).get(m[2], m[2])}", s, flags=re.I)
+    for a, b in ((r"semi-?annual(?:ly)?|half-yearly|(?:twice|2 times) (?:a|per|each|every) year", "every 6 months"), (r"bi-?ennial(?:ly)?|every (?:other|second) year", "every 2 years"),
+                 (r"(?:4 times|four times) (?:a|per) year", "every quarter"), (r"every other week", "every 2 weeks"), (r"every hour|hourly", "every 1 hour"), (r"nightly|every night", "every 1 day")):
+        s = re.sub(r"\b(?:" + a + r")\b", b, s, flags=re.I)
+    return s
 
 
 def facts(s):
     """The things in a text that are either right or wrong: numbers, spans of time, dates, standards and named technology."""
-    s = unicodedata.normalize("NFKC", str(s))
-    out = {}
-    t = re.sub(r"(?m)^\s*(\(?\d{1,2}[.)]|[-•*])\s+", "", s)
-    t = re.sub(r"(?<=\d),(?=\d{3}\b)", "", t)
-    t = re.sub(r"\b(" + "|".join(COUNT) + r")\b", lambda m: COUNT[m[0].lower()], t, flags=re.I)
-    for m in re.finditer(r"(?<![\w.])[$€£]?(\d+(?:\.\d+)*)(?=(\s*%|[-\s]+(?:business |working |calendar |consecutive )?" + UNIT + r")?)", t, re.I):
+    out, t = {}, canon(s)
+
+    def take(how, name):  # each thing is read once
+        nonlocal t
+        t = re.sub(how, lambda m: out.update({name(m): m[0].strip()}) or " ; ", t, flags=re.I)
+    take(r"@[\d-]+", lambda m: m[0])
+    take(r"\b24x7\b", lambda m: "24x7")
+    take(r"\b\d{1,2}:\d\d\b", lambda m: m[0])
+    take(r"\b[a-z]+_\d\b", lambda m: m[0].lower().replace("_", " #"))
+    out = {k: v.replace("_", " ") for k, v in out.items()}
+    for m in re.finditer(CASH + r"(?= ?\d)|(?<=\d )(?:USD|CAD|AUD|NZD|EUR|GBP|CHF|dollars|euros|pounds)\b", t):
+        out["in " + {"dollars": "$", "euros": "EUR", "pounds": "GBP"}.get(m[0], MONEY.get(m[0], m[0]))] = m[0]
+    every = lambda m: f"every {int(m[1] or 1)} {m[2].lower()}".replace("every 1 ", "every ")
+    take(r"\bevery (?:(\d+)[- ])?" + UNIT + r"s?\b", every)
+    for m in re.finditer(r"(?<![\w.])[$€£]?(\d+(?:\.\d+)*)(?=(\s*%|[-\s]+(?:(?:business|working|calendar|consecutive) )?" + UNIT + r")?)", t, re.I):
         n = re.sub(r"^(\d+\.\d*?)0+$", r"\1", m[1]).rstrip(".")
         u = (m[2] or "").strip(" -").lower().split(" ")[-1].split("-")[-1]
         out[n + (" " + u if u else "")] = m[0].strip() + (m[2] or "")
+    t = re.sub(CASH, " ", t)
     for m in re.finditer(r"\b[A-Za-z]*\d+(?:[.x]\d+)*[A-Za-z]*\b|\b[A-Z][A-Z&/]+[A-Z]\b|\b[A-Z]{2,}s?\b|\b[a-z]*[A-Z][a-z]+[A-Z]\w*\b", t):
         w = m[0]
-        if w.upper() in COMMON or re.fullmatch(r"\d+(\.\d+)*", w):
+        if re.sub("(?<=[A-Z]{2})s$", "", w).upper() in COMMON or re.fullmatch(r"\d+(\.\d+)*", w):
             continue
         for x in re.findall(r"\d+|[A-Za-z]+", w) if re.fullmatch(r"\d+x\d+", w) else [w]:
             out[re.sub(r"(?<=[a-z]{2})s$", "", x.lower()) if not x.isdigit() else x] = w
-    for m in re.finditer(r"\b(?:(?:every|each|per|once an?) (?:single )?" + UNIT + r"(?!s)|(dai|week|month|quarter|year|annual)(?:ly)?\b(?! \d))", t, re.I):
+    for m in re.finditer(r"\b(?:(?:each|per|once an?|[a-z]+s an?) (?:single )?" + UNIT + r"(?!s)|(dai|week|month|quarter|year|annual)(?:ly)?\b(?! \d))", t, re.I):
         w = (m[1] or m[2]).lower()
         if m[1] or re.fullmatch(r"(daily|weekly|monthly|quarterly|yearly|annual|annually)", m[0], re.I):
             out["every " + {"dai": "day", "annual": "year"}.get(w, w)] = m[0]
@@ -223,22 +279,258 @@ def facts(s):
     return out
 
 
+def length(k):
+    """A span or a frequency in one measure, so that 5 weeks is 35 days and annually is every 12 months."""
+    m = re.fullmatch(r"(every )?(?:([\d.]+) )?" + UNIT, k)
+    try:
+        return ((m[1] or "") + ("months" if m[3] in ("month", "quarter", "year") else "seconds"), round(float(m[2] or 1) * LONG[m[3]], 3)) if m else k
+    except ValueError:
+        return k
+
+
+def real_day(s):
+    try:
+        return date.fromisoformat(s)
+    except ValueError:
+        return None
+
+
+def spans(have):
+    """What these facts prove, however it is written."""
+    out = set(have) | {length(k) for k in have}
+    for k in have:
+        if re.match(r"every \d", k):
+            out |= {k[6:], length(k[6:])}
+        elif k[0] == "@":  # a whole date also proves its month and its year
+            out |= {k[:8], k[1:5], str(int(k[9:] or 0)), MONTHS[int(k[6:8]) - 1 - (int(k[6:8]) > 5)].lower() if k[6:8] != "05" else "may"}
+        elif re.fullmatch(r"\d+:\d\d", k):
+            out |= {str(int(k.split(":")[0]) % 12 or 12), k.split(":")[0]}
+    D = sorted(x for k in have if k[0] == "@" and len(k) == 11 for x in [real_day(k[1:])] if x)
+    out |= {("months", round((y - x).days / 30.44, 0)) for x, y in itertools.combinations(D, 2)}  # from July 1 to June 30: twelve months
+    for how, n in [x for x in out if isinstance(x, tuple)]:  # a month is 30 days, for as long as the difference doesn't matter
+        if how.endswith("months") and n <= 3:
+            out.add((how.replace("months", "seconds"), n * 30 * 86400.0))
+        elif how.endswith("seconds") and n in (30 * 86400, 60 * 86400, 90 * 86400):
+            out.add((how.replace("seconds", "months"), n / 86400 / 30))
+    return out
+
+
+def initials(s):
+    """AWS for Amazon Web Services: what the words of a text can be shortened to."""
+    L = [w[0].lower() for w in re.findall(r"[A-Za-z][\w']*|[.;:!?]", str(s)) for w in [w if w[0].isalpha() else "."]]
+    return ({"gcp"} if "Google Cloud" in str(s) else set()) | {x for n in (2, 3, 4, 5) for i in range(len(L) - n + 1) for x in ["".join(L[i:i + n])] if "." not in x}
+
+
 def unproven(answer, sources):
     have = {}
     for s in sources:
         have.update(facts(s))
-    spans = set(have)
-    nums = {k.split(" ")[0] for k in have}
+    ok = spans(have)
+    nums = {k.split(" ")[0] for k in ok if isinstance(k, str)}
+    short_for = {x for s in sources for x in initials(s)}
     out = []
     for k, shown in facts(answer).items():
         n, _, u = k.partition(" ")
-        if n == "every" and k not in spans:
-            out.append(shown)
+        if k in ok or length(k) in ok or re.match(r"every \d", k) and length(k[6:]) in ok:
             continue
-        if k in spans or (u and n in nums and not any(x.startswith(n + " ") for x in spans)) or (not u and n in nums):
+        if k.startswith("in "):  # $ may be any dollar, USD has to be US dollars
+            if k == "in $" and any(re.fullmatch("in ..D", x) for x in have) or k == "in USD" and "in $" in have or not any(x.startswith("in ") for x in have) and n in nums:
+                continue
+        elif n != "every" and not u.startswith("#") and (u and n in nums and not any(x.startswith(n + " ") for x in have) or not u and n in nums):
             continue
-        out.append(" ".join(shown.split()))
+        elif k[0] == "@" and len(k) > 8 and k[1:5] in nums and any(re.search(r"\b" + MON + r" 0?" + str(int(k[9:])) + r"\b|\b0?" + str(int(k[9:])) + r"(?:st|nd|rd|th)?(?: of)? " + MON, re.sub(DATE, " ", s)) for s in map(str, sources)) and (k[6:8] == "05" or MONTHS[int(k[6:8]) - 1 - (int(k[6:8]) > 5)].lower() in ok):
+            continue  # June 28 to 30, 2027
+        elif re.fullmatch("[a-z]{2,5}", k) and shown.isupper() and k in short_for:
+            continue
+        out.append(shown if n == "every" else " ".join(re.sub("^@", "", shown).split()))
     return out
+
+
+# --- what is likely wrong, for a person to look at ---
+
+COUNTRIES = {"US": ("USA|United States|America", "Ohio Oregon Virginia Iowa Texas California Carolina Dallas Chicago Seattle Boston Phoenix Atlanta Denver"), "UK": ("United Kingdom|Great Britain|England", "London Manchester Cardiff Birmingham Leeds Bristol Edinburgh Glasgow Slough"),
+          "Canada": ("", "Montreal Toronto Calgary Vancouver Ottawa Quebec"), "Germany": ("", "Frankfurt Berlin Munich Hamburg"), "Ireland": ("", "Dublin"), "France": ("", "Paris Marseille"), "the Netherlands": ("Netherlands", "Amsterdam"),
+          "Sweden": ("", "Stockholm"), "Spain": ("", "Madrid Barcelona"), "Italy": ("", "Milan"), "Belgium": ("", "Brussels"), "Poland": ("", "Warsaw Krakow"), "Finland": ("", "Helsinki Hamina"), "Portugal": ("", "Lisbon Porto"), "Denmark": ("", "Copenhagen"), "Austria": ("", "Vienna"),
+          "Switzerland": ("", "Zurich Geneva"), "Norway": ("", "Oslo"), "Australia": ("", "Sydney Melbourne"), "Japan": ("", "Tokyo Osaka"), "India": ("", "Mumbai Hyderabad Bangalore Chennai Pune"), "Singapore": ("", ""), "Brazil": ("", "Paulo"), "Israel": ("", "Aviv"), "China": ("", "Beijing Shanghai"), "Mexico": ("", ""), "Philippines": ("", "Manila"), "Ukraine": ("", "Kyiv")}
+UNION = "Germany,Ireland,France,the Netherlands,Sweden,Spain,Italy,Belgium,Poland,Finland,Portugal,Denmark,Austria".split(",")
+TITLES = set("chief officer security information technology head director manager lead president vice senior team department policy plan program standard agreement service services customer customers data product products english internet web cloud monday tuesday wednesday thursday friday saturday sunday may board general central european company enterprise section appendix canadian american australian european yes no the our we it a an".split()) | {x.lower() for x in MONTHS}
+NOT = r"\b(?:not?|none|never|nor|neither|without|cannot|rather than|instead of|\w+n['’]t|un(?:able|available))\b"
+LIMITS = re.compile(NOT.replace("|without", "") + r"|\b(?:only|except|excluding|apart from|unless|most(?! recent|\w)|mostly|partial\w*|partly|some|optional|on request|planned|roadmap|yet|not yet|limited to(?! \W?\d))\b", re.I)
+
+
+def lands(s):
+    """Countries a text names, or whose cities it names."""
+    got = {k for k, (also, towns) in COUNTRIES.items() if re.search(r"\b(?:" + "|".join(filter(None, [k.replace("the ", ""), also, towns.replace(" ", "|")])) + r")\b", s)}
+    return got | ({"the EU"} if got & set(UNION) or re.search(r"\b(?:EU|EEA|European Union)\b", s) else set())
+
+
+def sentences(s):
+    return [x.strip() for x in re.split(r"(?<=[.!?])\s+(?=[\"'(A-Z0-9])|\n+", str(s)) if x.strip()]
+
+
+def strangers(a, known):
+    """Names of people, companies, clouds and places in a that known doesn't have. known holds the source, the question and our own names."""
+    low, stems = set(re.findall(r"\w+", known.lower())), set(words(known))
+    caps = {x.lower() for x in re.findall(r"\b[A-Z]{2,6}\b", known)}
+    out = []
+    for l in sentences(a):
+        l = re.sub(r"^\W*(?:(?:yes|no)\b\W*)?", "", l, flags=re.I)
+        L = re.findall(r"(?<![\w@.])[A-Z][a-zà-ÿ]{2,}(?:[ -][A-Z][a-zà-ÿ]{1,})*(?![A-Za-z])", l)
+        if len(L) == 1 and len(L[0].split()) > 3 and len(L[0]) > .8 * len(l):
+            continue  # a heading
+        at = 0
+        for run in L:
+            i, at = l.index(run, at), l.index(run, at) + len(run)
+            W = re.split("[ -]", run)
+            if "".join(w[0] for w in W).lower() in caps:
+                continue
+            if i == 0 and (len(W) == 1 or W[0].lower() in STOP):
+                W = W[1:]
+            W = [w for w in W if w.lower() not in low and re.sub("(?<=day)s$", "", w.lower()) not in TITLES and w.lower() not in STOP and stem(w.lower()) not in stems]
+            if W:
+                out.append(" ".join(W))
+    return list(dict.fromkeys(out))
+
+
+BOUND = r"(?:(?P<min>at least|minimum(?: of)?|not? (?:less|fewer) than|more than|over)|(?P<max>at most|up to|within|not? more than|maximum(?: of)?|less than|fewer than|under)|(?P<exact>exactly|precisely)) (?:\w+ )?\W?"
+AFTER = r"(?:\W? ?(?:\w+ )?(?:(?P<min2>or (?:higher|more|above|later|newer|longer)|minimum|at least)|(?P<max2>or (?:less|fewer|lower)|at most|maximum)|(?P<exact2>only|exactly)))?"
+
+
+def bounds(s):
+    """Which numbers are a least, a most or exact."""
+    out = collections.defaultdict(set)
+    for m in re.finditer("(?:" + BOUND + r")?(?<![\w.])(\d+(?:\.\d+)*)" + AFTER, canon(s), re.I):
+        for k, v in m.groupdict().items():
+            if v:
+                out[m[4]].add(k.strip("2"))
+    return out
+
+
+def doubts(a, texts, q, ours):
+    """What reads as if it says more than the source, in words a person can act on."""
+    out, t = [], "\n".join(texts)
+    no = lean("", a) == "no"
+    odd = [] if no else sorted(lands(a) - lands(t + "\n" + ours))
+    odd = [x for x in odd if not any(re.search(NOT + r"[^.;]*\b" + x.replace("the ", ""), l, re.I) for l in sentences(a))]
+    country = lambda x: x in COUNTRIES or f"the {x}" in COUNTRIES or any(x in v.split("|") for v, _ in COUNTRIES.values())
+    odd = [x for x in strangers(a, "\n".join([t, q, ours])) if not country(x)] + odd
+    if odd:
+        out.append(f"names {', '.join(odd[:4])}, which the source doesn't")
+    kind = lambda s: {(m[1], m[3].lower()): m[2].lower() for m in re.finditer(r"\b(\d+)[- ](?:(business|working|calendar) )" + UNIT, canon(s), re.I)}
+    mine, theirs, f, g = kind(a), kind(t), facts(a), facts(t)
+    for n, u in sorted(set(mine) | set(theirs)):
+        x, y = ({"working": "business", "calendar": ""}.get(z, z) for z in (mine.get((n, u), ""), theirs.get((n, u), "")))
+        if x != y and f"{n} {u}" in f and f"{n} {u}" in g:
+            out.append(f"says {n} {mine.get((n, u), '')} {u}s where the source says {n} {theirs.get((n, u), '')} {u}s".replace("  ", " "))
+    m, s = bounds(a), bounds(t)
+    for n in m:
+        if s.get(n) and not m[n] & s[n]:
+            say = dict(min="at least", max="at most", exact="exactly")
+            out.append(f"says {say[min(m[n])]} {n} where the source says {say[min(s[n])]} {n}")
+    return out + crossed(a, t) + dropped(a, texts)
+
+
+def clauses(s):
+    """The parts of a text that each say one thing. "Except ..." stays with what it limits."""
+    out = []
+    for l in sentences(s):
+        for c in re.split(r"[,;]\s+(?!(?:except|unless|excluding|apart from|but not|and not|not |only )\b)|\s+(?:and|but|while|whereas)\s+(?!not\b)", l):
+            if c.strip():
+                out.append(c.strip())
+    return out
+
+
+def marks(s):
+    return set(words(s)) - {"yes", "no", "not", "only"} | {k for k in facts(s) if "#" in k}
+
+
+def limited(a, texts):
+    """[(sentence of a, part of the source with a limit)] where a speaks of what only that part is about."""
+    L = [(marks(x), x) for t in texts for x in clauses(t)]
+    n = collections.Counter(w for v, _ in L for w in v)
+    but = lambda x: set(words(" ".join(re.findall(r"\b(?:except|unless|excluding|apart from)\b(.*)", x, re.I))))
+    return [(l, x) for l in sentences(a) for w in [marks(l)] for v, x in L if LIMITS.search(x) and not but(x) & set(words(a)) and (any(n[y] == 1 for y in w & v) or len(w & v) >= max(3, .7 * len(w)))]
+
+
+def dropped(a, texts):
+    """A sentence taken from the source without its "not", "most" or "only", or with an "all" of its own."""
+    if LIMITS.search(a):
+        return []
+    for _, x in limited(a, texts):
+        return [f"leaves out a limit in the source: \"{short(x, 120)}\""]
+    for m in re.finditer(r"\b(?:all|every|any) (?:of )?(?:our |the )?([a-z]{3,})\b", a, re.I):
+        w = set(words(m[1]))
+        L = [x for t in texts for x in sentences(t) if w and w <= set(words(x))]
+        if L and not any(re.search(r"\b(?:all|every|each|any|everyone|no)\b", x, re.I) for x in L):
+            return [f"says {m[0].lower()}, which the source doesn't say of all"]
+    return []
+
+
+def crossed(a, t):
+    """A number that stands next to what another number belongs to in the source: 142 engineers, when 38 of the 142 are."""
+    def beside(s, wide=False):
+        out = collections.defaultdict(list)
+        for l in sentences(canon(s)):
+            for c in re.split(r"[,;:]| and | but |, of whom ", l):
+                N = re.findall(r"(?<![\w.@-])(\d+(?:\.\d+)*)(?:[- ](?:business |working )?" + UNIT + r")?", c, re.I)
+                if len(N) == 1:
+                    short_for = {x for x in initials(c) if wide and len(x) > 2}
+                    out[N[0][0]].append((N[0][1].lower(), short_for | set(w for w in words(re.sub(r"[\d.]+", " ", c)) if not re.fullmatch(UNIT + "s?", w))))
+        return out
+    A_, T = beside(a), beside(t, True)
+    for n, L in A_.items():
+        for u, w in L:
+            if n in T and w and not any(w & v for _, v in T[n]):
+                for k, M in T.items():
+                    if k != n and k not in A_ or k != n and any(not x or x & y for _, x in A_[k] for _, y in T[n]):
+                        if any(u == v and w & x and w <= x for v, x in M):
+                            return [f"puts {n} where the source has {k}"]
+    return []
+
+
+def passed(s):
+    """A "valid until" in a text that is over."""
+    for m in DATE.finditer(str(s)):
+        d = dated(m)
+        if re.search(r"(?:\buntil|\btill|\bexpires?(?: on| in)?|\bexpir(?:y|ation)(?: date)?(?: is| of|:)?|\b(?:valid|runs|good|effective|current)[^.;]{0,40} (?:to|through|thru)|\bends?(?: on| in)?)\s*$", str(s)[:m.start()], re.I) and d < str(today())[:len(d)]:
+            return " ".join(m[0].split())
+    return ""
+
+
+def theirs_only(x):
+    """The sentence of an answer that was true for the one customer it was written for: their price, their start date, their contract."""
+    for l in sentences(x["a"]):
+        t = re.sub(r"\b[A-Z]{2,}[- /]*\d[\d.:]*|\b24x7\b|\d+(?:\.\d+)? ?(?:%|percent\b|(?:- ?)?(?:(?:business|working|calendar) )?" + UNIT + r"s?\b)", " ", canon(l))
+        if "{customer}" in t and (re.search(r"\d\d|[$€£]", t) or re.search(r"\b(?:since|references?|similar (?:customers|clients)|agreed|under contract|contracted|discount\w*|fees?|pric\w+|pays?|paid|seats?|renew\w*|signed|account manager|statement of work|SOW|MSA)\b", t, re.I)):
+            return l
+        if re.search(r"\b(?:as|we|was|were|been) (?:already )?(?:agreed|discussed|negotiated)\b|\byour (?:counsel|lawyers?|attorneys?|account manager|current contract|existing contract|renewal|discount|purchase order)\b", t, re.I):
+            return l
+    return ""
+
+
+FOLLOW = re.compile(r"\W*(?:(?:and )?if (?:yes|no|so|not|any|applicable|other|partial(?:ly)?|the answer|you answered|answered|checked|selected)\b|(?:please )?(?:elaborate|specify)\W*$)", re.I)
+
+
+def follows(q):
+    """"If yes, please describe" means nothing without the question before it."""
+    return bool(FOLLOW.match(q)) or not words(re.sub(r"\b(?:above|below|details?|comments?|additional|further|more|information|why|how|answer|response|elaborate|specify|same|attach|here)\b", "", q, flags=re.I))
+
+
+def parents(L):
+    """For a list of (heading, question): the question each follow-up belongs to, or nothing."""
+    out, head, last = [], None, ""
+    for h, q in L:
+        if follows(q):
+            out.append(last if h == head else "")
+        else:
+            out.append("")
+            head, last = h, q
+    return out
+
+
+def whole(q):
+    """A question of a questionnaire as the library knows it: a follow-up together with its parent."""
+    return f"{q['after']} {q['q']}" if q.get("after") else q["q"]
 
 
 def lean(pick, text=""):
@@ -250,6 +542,89 @@ def lean(pick, text=""):
     if re.match(r"(yes|y$|true|compl|fully|full\b|meets|in place|supported|standard)", s):
         return "yes"
     return ""
+
+
+@functools.lru_cache(4096)
+def fold(s):
+    """A text without accents, hidden characters and curly quotes, and where each character of it came from."""
+    out, at = [], []
+    for i, c in enumerate(str(s)):
+        if unicodedata.category(c) == "Cf":
+            continue
+        for d in unicodedata.normalize("NFKD", {"ß": "ss", "ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "æ": "ae", "Æ": "Ae"}.get(c, c)):
+            if not unicodedata.combining(d):
+                out.append("'" if d in "‘’ʼ`´′" else "-" if unicodedata.category(d) == "Pd" else d)
+                at.append(i)
+    return "".join(out), at
+
+
+# customers whose name is also a word: those only count where they are written as a name
+ORDINARY = set("access acorn alliance allied anchor apex apple arch aspire atlas balance beacon block bolt box bridge bright brink brave canvas capital chase chime circle clear cloud compass concord core cornerstone crown delta discover dish echo edge element elevate ember envoy equity express fidelity first focus forge foundation frontier fusion gap gateway general global gold guardian harbor harvest harmony haven horizon icon ideal impact insight integrity intuitive island journey keystone kind latitude legacy level liberty light link live lumen match matter medallion merit method metro mint momentum monday mosaic mutual national noble notion nova oak oasis open optimum oracle orange orbit orchard origin outreach pace paragon patriot pilot pinnacle pioneer planet premier prime principal progress progressive prudential pulse quest radius ramp range reach relay reliant river root sage scale sentinel shell shift signal sky slack slate snap solid spark spectrum spring sprint sprout square staples star state stellar sterling strategy stride stripe summit sun surge swift target titan toast traction transit trinity triumph trust twin union unity unison universal value vanguard vantage venture verge victory village vision visa vista vital wave way wise zoom".split())
+
+
+@functools.lru_cache(4096)
+def written(name):
+    """How a customer's name is looked for: (how it starts, pattern, folded name, is it one word, is it short)."""
+    name = unicodedata.normalize("NFC", name).strip()
+    n, _ = fold(name)
+    if not re.search(r"\w", n):
+        return None
+    one, tight = not re.search(r"[\s&_-]", n), len(n) <= 5
+    plain = lambda w: "".join({"ä": "ae?", "ö": "oe?", "ü": "ue?"}.get(c.lower(), re.escape(fold(c)[0])) for c in w)
+    if one and tight and n.isupper():
+        how = r"[. ]?".join(map(re.escape, n)) + r"(?:\.(?=\s\w))?" if len(n) > 2 else re.escape(n)  # N.G.B.
+    else:
+        parts = re.findall(r"&|[^\s&_-]+", re.sub(r"[^\w&'’\s-]", " ", name) if len(re.sub(r"\W", "", n)) > 1 else name)
+        how = r"[\W_]{0,3}".join(r"(?:and|&)?" if w == "&" else "'?".join(plain(x) for x in re.split("['’]", w)) for w in parts)
+    many_ = r"(?:s(?=\W|$))?" if one and not tight and n[-1] not in "sS" else ""
+    start = re.match(r"[^\W_äöüÄÖÜ]{0,3}", name)[0]
+    return fold(start)[0].lower()[:1 if one and tight else 3], re.compile(r"(?<![^\W_])" + how + many_ + r"(?![^\W_])", re.I), n, one, tight
+
+
+def spot(text, name):
+    """Every place where a customer's name stands in a text, as (start, end, sure). Not sure: it may be the ordinary word."""
+    text, how = str(text), written(str(name))
+    t, at = fold(text)
+    if not how or how[0] not in t.lower():
+        return []
+    _, how, n, one, tight = how
+    out = []
+    for m in how.finditer(t):
+        w, before, after = m[0], t[:m.start()], t[m.end():]
+        web = bool(re.search(r"[@/.]$", before) and re.match(r"[\w-]*\.[a-z]{2,}", after) or re.match(r"\.(?:com|org|net|io|co|example|gov|edu)\b", after))
+        word = one and n.lower() in ORDINARY
+        if not one:
+            sure = web or bool(re.search("[A-Z]", w)) or not re.search(r"\s", w) or n.islower()
+        elif w == n and n.isupper() or web and not tight or n.islower():
+            sure = True
+        elif not w[0].isupper() or tight and w[1:] != n[1:] and not re.search(r"\W", w):
+            if tight or word:
+                continue
+            sure = False
+        elif w[0].isupper() and word:  # "Target uses us", but "Target recovery time" and "Recovery Target: 4 hours"
+            opens = not before.strip() or re.search(r"[.!?:;\n•|-]\s*$", before)
+            sure = bool(re.match(r"'s\b|,? (?:has|have|had|uses?|used|pays?|requires?|asked|will|can|signed|joined|chose|wants?|Inc|Corp|Ltd|LLC|GmbH)\b", after)) or not opens and not re.search(r"\b[A-Z][a-z]{3,} $", before)
+        else:
+            sure = True
+        i, j = at[m.start()], at[m.end() - 1] + 1
+        while j < len(text) and (unicodedata.combining(text[j]) or unicodedata.category(text[j]) == "Cf"):
+            j += 1
+        out.append((i, j, sure))
+    return out
+
+
+AI = re.compile(r"\W*(?:an? |the |my )?(?:claude(?:[ -](?:code|ai|opus|sonnet|haiku|desktop|cowork)[\w .-]*)?|chat ?gpt[\w .-]*|gpt[\w .-]*|copilot|gemini|openai|anthropic|van ?winkle|(?:ai|llm|language model|virtual)?[ -]?(?:ai|assistant|agent|bot|chatbot|model|script|system|automation|automatic(?:ally)?|computer|plugin|user|me|myself|human|person|someone))\W*", re.I)
+
+
+def signed(b, name):
+    """The person who says so. An answer is vouched for by somebody who can be asked about it."""
+    name = " ".join(str(name or "").split())
+    known = {p["name"].lower() for p in b.cfg.get("people", [])}
+    if not re.search(r"\w", name) or AI.fullmatch(name) and name.lower() not in known:
+        raise Bad(f"--by has to be the person who said so, {repr(name) + ' is not one' if name else 'by name'}. Ask the user who it was")
+    if known and not any(name.lower() == k or name.lower() in k.split() for k in known):
+        print(f"NOTE: {name} isn't among the people in the settings. Make sure this is who said so, then add them there")
+    return name
 
 
 def limit(q):
@@ -327,6 +702,11 @@ def lines(p):
         else:
             have.add(e["id"])
     return good, bad, cut
+
+
+def heading(s):
+    s = s.strip()
+    return "\n" not in s and (s[0] == "#" or len(s.split()) <= 8 and s[0].isalnum() and s[-1].isalnum() and not lean("", s))
 
 
 class Book:
@@ -424,10 +804,10 @@ class Book:
         if not customer:
             return text
         for a in sorted(self.names().get(customer, [customer]), key=len, reverse=True):
-            how = re.I if len(a) > 5 else 0
-            if a[-1:] in "sS":
-                text = re.sub(r"(?<!\w)" + re.escape(a) + r"['’](?!\w)", "{customer}'s", text, flags=how)
-            text = re.sub(r"(?<!\w)" + re.escape(a) + r"(?!\w)", "{customer}", text, flags=how)
+            for i, j, sure in reversed(spot(text, a)):
+                if sure:
+                    own = a[-1:] in "sS" and re.match(r"['’](?!\w)", text[j:])
+                    text = text[:i] + "{customer}" + ("'s" + text[j + 1:] if own else text[j:])
         return text
 
     def mask_all(self, text, but=None):
@@ -437,9 +817,11 @@ class Book:
             text = self.mask(text, n).replace("{customer}", "another customer")
         return text
 
-    def leaks(self, text, customer):
-        ok = {n.lower() for n in self.cfg.get("may_name", [])} | {x.lower() for x in self.names().get(customer, [customer])}
-        return sorted({n for n, a in self.names().items() if n.lower() not in ok for x in a if x.lower() not in ok and re.search(r"(?<!\w)" + re.escape(x) + r"(?!\w)", text, re.I if len(x) > 5 else 0)})
+    def leaks(self, text, customer, sure=True):
+        """Other customers named in a text. With sure=False: those it may name, when their name is also an ordinary word."""
+        ok = {fold(n)[0].lower() for n in self.cfg.get("may_name", []) + self.names().get(customer, [customer])}
+        own = [(i, j) for a in self.names().get(customer, [customer]) for i, j, _ in spot(text, a)]  # Meridian Health is not Meridian Bank
+        return sorted({n for n, a in self.names().items() if fold(n)[0].lower() not in ok for x in a if fold(x)[0].lower() not in ok and any(y == sure and not any(k <= i and j <= l and l - k > j - i for k, l in own) for i, j, y in spot(text, x))})
 
     def customer(self, name, also=()):
         c = self.cfg.setdefault("customers", {})
@@ -451,6 +833,14 @@ class Book:
     def passages(self, d):
         with open(self.p("sources", d + ".txt"), encoding="utf-8") as f:
             return [s for s in re.split(r"\n\s*\n", f.read()) if s.strip()]
+
+    def under(self, d):
+        """The heading each passage of a document stands under."""
+        out, h = [], ""
+        for s in self.passages(d):
+            out.append(h)
+            h = s.lstrip("# ").strip() if heading(s) else h
+        return out
 
     def source(self, i):
         """(text to check against, how it reads, is it out of date, entry)"""
@@ -465,19 +855,23 @@ class Book:
             if 1 <= int(n) <= len(ps):
                 m = self.docs[d]
                 return ps[int(n) - 1], f"{m['title']}, {m['on']}", self.stale(m), None
+        if i in self.docs:
+            raise Bad(f"{i} is a whole document. Cite the passage that says it, such as {i}:{min(2, len(self.passages(i)))}. See them with: find and a few of its words")
         raise Bad(f"there is no source {i}")
 
     def index(self):
         if self._index is None:
-            rows = []
+            rows, self.own = [], {}
             for x in self.live():
                 q = words(x["q"])
                 also = words(" ".join(x.get("also", []) + [x.get("topic", ""), x.get("tags", "")]))
                 rows.append((x["id"], collections.Counter(q * 3 + also + words(x["a"])), set(q)))
             for d in self.docs:
+                about, heads = words(self.docs[d]["title"]), [words(h) for h in self.under(d)]
                 for n, s in enumerate(self.passages(d), 1):
-                    if len(s.split()) > 3:
-                        rows.append((f"{d}:{n}", collections.Counter(words(s)), set()))
+                    if len(s.split()) > 3 and not heading(s):
+                        self.own[f"{d}:{n}"] = set(words(s) + heads[n - 1])
+                        rows.append((f"{d}:{n}", collections.Counter(words(s) + heads[n - 1] + about), set()))
             df = collections.Counter(w for r in rows for w in r[1])
             avg = sum(sum(r[1].values()) for r in rows) / len(rows) if rows else 1
             where = collections.defaultdict(list)
@@ -504,10 +898,19 @@ class Book:
             weak = sum(rare(w) for w in hit) < .3 * whole
             j = len(want & qs) / len(want | qs) if qs else 0
             exact = i in me
+            if i in self.own and not want & self.own[i]:  # only the title of the document has to do with it
+                s *= .5
             out.append((exact, s * (1 + j) * (.3 if weak else 1), i, "loose" if weak and not exact else "" if exact or sum(rare(w) for w in hit) >= .5 * whole else "part"))
-        out.sort(key=lambda r: (-r[0], -r[1], r[2]))
-        out = [r for r in out if r[3] != "loose"][:top] or out[:2]
-        return [(i, w or e) for e, s, i, w in out if e or s > .25 * out[0][1]]  # True: the same question. "part" and "loose": few of the words
+        old = {i for _, _, i, _ in out if self.aged(i)}
+        out = [(e, s * (.5 if i in old else 1), i, w) for e, s, i, w in out]
+        out.sort(key=lambda r: (-(r[0] and r[2] not in old), -r[1], r[2]))
+        L = [r for r in out if r[3] != "loose"][:top] or out[:2]
+        best = L[0][1] if L else 0
+        L = [r for r in L if r[0] or r[1] > .25 * best]
+        if L and all(r[2] in old for r in L):  # something newer on the same thing, before an old answer is all there is
+            L += [r for r in out if r[2] not in old and r[1] > .1 * best][:1]
+        L.sort(key=lambda r: r[2] in old)
+        return [(i, w or e) for e, s, i, w in L]  # True: the same question. "part" and "loose": few of the words
 
     def rank(self, q):
         """Answers that share the rarer words of q, best first."""
@@ -521,6 +924,9 @@ class Book:
         top = max((v for i, v in n.items() if i in self.items), default=0)
         L = sorted((i for i, v in n.items() if i in self.items and v >= .45 * top), key=lambda i: (-n[i], len(self.items[i]["q"])))
         return [self.items[i] for i in L]
+
+    def aged(self, i):
+        return self.stale(self.items[i] if i in self.items else self.docs[i.partition(":")[0]])
 
     def against(self, x):
         """Live answers that disagree with this one on nearly the same question."""
@@ -559,6 +965,8 @@ def disagree(x, y):
         return f"one says {a}, the other {b}"
     f, g = facts(x["a"]), facts(y["a"])
     f, g = [{k for k in s if k[0].isdigit() or k.startswith("every ")} for s in (f, g)]
+    if {length(k) for k in f} & {length(k) for k in g}:
+        return ""
     units = lambda s: {k.split(" ")[1]: k for k in s if " " in k}
     if f and g and not f & g and set(units(f)) & set(units(g)):
         return f"{', '.join(sorted(f))} against {', '.join(sorted(g))}"
@@ -802,7 +1210,7 @@ def config(o):
 
 def add_item(b, q, a, pick, source, on, **more):
     """Returns what happened: new, same or changed."""
-    twin = next(iter(b.twins(q)), None)
+    twin = next((x for x in b.twins(q) if not follows(q) or same(x["a"]) == same(a)), None)  # "If yes, please describe" on its own could be about anything
     more = {k: v for k, v in more.items() if v}
     if twin:
         if same(twin["a"]) == same(a) and (twin.get("pick") or "").lower() == (pick or "").lower():
@@ -842,7 +1250,8 @@ def learn(o):
     report(plan)
     got, blank = [], 0
     for s, m, qs in plan:
-        for r, num, head, q in qs:
+        for (r, num, head, q), up in zip(qs, parents([(x[2], x[3]) for x in qs])):
+            q = f"{up} {q}" if up else q
             at = places(s, m, r)
             a = s.get(r + bool(m.get("below")), at["text"]) if at["text"] else ""
             pick = s.get(r, at["choice"]) if at.get("choice") else ""
@@ -1126,13 +1535,14 @@ def doc(o):
     new = i not in b.docs
     b.docs[i] = {k: v for k, v in dict(title=title, on=on, until=day(o.until)).items() if v}
     save(b.p("sources", "index.json"), b.docs)
-    print(f"{i} {title}: {many(len(ps), 'passage')}, {'added' if new else 'replaced'}. Good until {b.due(b.docs[i])}")
+    print(f"{i} {title}: {many(len(ps), 'passage')}, {'added' if new else 'replaced'}. Good until {b.due(b.docs[i])}. In an answer, cite the passage that says it, such as {i}:{min(2, len(ps))}")
 
 
 def add(o):
     b = Book(o.dir)
     if not o.by:
         raise Bad("say who gave this answer: --by \"Priya Nair\"")
+    o.by = signed(b, o.by)
     if not same(o.q) or not o.a.strip():
         raise Bad("an answer needs a question and some words")
     if day(o.on) > str(today()):
@@ -1161,6 +1571,7 @@ def edit(o):
     elif o.what == "fresh":
         if not o.by:
             raise Bad("say who checked it: --by \"Priya Nair\"")
+        o.by = signed(b, o.by)
         b.write(o.id, on=str(today()), by=o.by, until=day(o.until) or "", **({"doubt": ""} if b.items[o.id].get("doubt") else {}))
         b.commit()
         print(f"{o.id} checked by {o.by}, good until {b.due(b.items[o.id])}")
@@ -1179,17 +1590,53 @@ def show_source(b, i, exact=False, q=None, room=700):
         if not exact:
             print(f"     Q {short(x['q'], 220)}")
             if q:
-                r, y = (set(re.findall(r"\w+", re.sub(r"\bat least (?=annual|once|every|one|a )|\bmost (?=recent|current)", "", plainly(t)))) for t in (q, x["q"]))
-                w = (r ^ y) - {"only"}
-                if w & OPPOSITE:
-                    print(f"     CAREFUL, not the same question: {', '.join(sorted(w & OPPOSITE))}")
+                w = turned(q, x["q"])
+                if w:
+                    print(f"     CAREFUL, not the same question: {w}")
         print(f"     A {('[' + x['pick'] + '] ') if x.get('pick') else ''}{short(x['a'], room)}")
         if x.get("doubt"):
             print(f"     DOUBT the import held another answer from the same day: {short(x['doubt'], 260)}")
         if x.get("note"):
             print(f"     NOTE {short(x['note'], 260)}")
     else:
-        print(f"     {short(t, room)}")
+        d, _, n = i.partition(":")
+        h = b.under(d)[int(n) - 1]
+        print("     " + (f"Under \"{short(h, 80)}\": " if h else "") + short(t, room))
+
+
+def turned(q, p):
+    """What makes two questions that look alike ask for opposite answers."""
+    r, y = (set(re.findall(r"\w+", re.sub(r"\bif not\b|\bwhether or not\b|\bnot limited to\b", "", plainly(t)))) for t in (q, p))
+    f, g = set(words(q)), set(words(p))
+    if not f or not g or len(f & g) / min(len(f), len(g)) < .6:
+        return ""
+    for a, b in (("inside", "outside"), ("in", "outside"), ("within", "outside"), ("internal", "external"), ("before", "after"), ("minimum", "maximum"), ("least", "most"), ("with", "without")):
+        for a, b in ((a, b), (b, a)):
+            if a in r - y and b in y - r:
+                return f"this one says {a}, that one {b}"
+    w = (r ^ y) & {"not", "never", "without", "outside", "except", "unless", "cannot", "neither"}
+    return f"only one of them says {', '.join(sorted(w))}" if w else ""
+
+
+def at_odds(b, hits, q):
+    """Two sources on the same thing with different numbers, in one line."""
+    want, got = set(words(q)), []
+    for i, e in hits:
+        if e == "loose":
+            continue
+        t, _, old, x = b.source(i)
+        for l in sentences(x["a"] if x else t):
+            w = set(words(l + (" " + x["q"] if x else "")))
+            n = {length(k): v for k, v in facts(l).items() if re.match(r"(?:every )?[\d.]+ (?!#|month @)|every ", k)}
+            if n and len(w & want) >= min(2, len(want)):
+                got.append((i, old, w & want, n))
+    for k, (i, old, w, f) in enumerate(got):
+        for j, late, v, g in got[k + 1:]:
+            how = lambda n: {x[0] if isinstance(x, tuple) else x.split(" ")[-1] for x in n}
+            if i != j and len(w & v) >= min(2, len(want)) and len(w & v) >= .6 * max(len(w), len(v)) and not set(f) & set(g) and how(f) & how(g):
+                say = lambda i, n, old: f"{i} says {', '.join(' '.join(x.split()) for x in list(n.values())[:3])}{' and is out of date' if old else ''}"
+                return f"  DIFFERENT NUMBERS: {said(say(i, f, old))}; {said(say(j, g, late))}. Use the one that is in date and about what they ask, or ask a person"
+    return ""
 
 
 def find(o):
@@ -1202,6 +1649,9 @@ def find(o):
     hits = b.find(q, o.n)
     for i, e in hits:
         show_source(b, i, e, q, 3000)
+    odd = at_odds(b, hits, q)
+    if odd:
+        print(odd)
     if not hits:
         print("Nothing in the library or the documents mentions this")
 
@@ -1298,7 +1748,7 @@ def open_job(o):
         for x in L:
             if not isinstance(x, dict) or not str(x.get("q", "")).strip():
                 raise Bad("every question needs a q")
-            qs.append({"id": str(x.get("id", "")), "section": x.get("section", ""), "q": x["q"].strip(), "options": x.get("options"), "limit": x.get("limit") or limit(x["q"])})
+            qs.append({"id": str(x.get("id", "")), "section": " ".join(str(x.get("section") or "").split()), "q": x["q"].strip(), "options": x.get("options"), "limit": x.get("limit") or limit(x["q"])})
         if any(q["limit"] and not (isinstance(q["limit"], list) and len(q["limit"]) == 2) for q in qs):
             raise Bad('a limit looks like [500, "char"] or [200, "word"]')
     else:
@@ -1349,6 +1799,10 @@ def open_job(o):
         spots = collections.Counter((q["sheet"], *q[k]) for q in qs for k in ("choice", "text") if q.get(k))
         if any(n > 1 for n in spots.values()):
             print("NOTE: some questions share one answer cell (merged). Their answers go in it together, each with its number")
+    for g in {q.get("sheet") for q in qs}:
+        L = [q for q in qs if q.get("sheet") == g]
+        for q, up in zip(L, parents([(q["section"], q["q"]) for q in L])):
+            q["after"] = up
     if o.limit:
         every = limit("up to " + o.limit)
         if not every:
@@ -1409,7 +1863,9 @@ def look(o):
 
 def fresh_same(b, q):
     """An answer that can be used again as it is: same question, in date, and nothing disagrees with it."""
-    for x in b.twins(q["q"]):
+    if follows(q["q"]) and not q.get("after"):
+        return None
+    for x in b.twins(whole(q)):
         if b.stale(x) or x.get("doubt"):
             continue
         pick, text = x.get("pick", ""), x["a"]
@@ -1436,6 +1892,25 @@ def fresh_same(b, q):
     return None
 
 
+def for_a_person(b, J, x):
+    """Why an answer in date can't go out again as it is."""
+    end, l = passed(x["a"]), theirs_only(x)
+    if end:
+        return f"{x['id']} speaks of {end}, which has passed"
+    if l and x["source"] != f"Sent to {J['customer']}":
+        return f"{x['id']} may be true only for the customer it was written for: \"{short(b.mask_all(l), 100)}\""
+    return ""
+
+
+def under_another(x, q):
+    """"Describe your testing process" means one thing under Hosting and another under Software."""
+    a, b = x.get("topic", ""), q.get("section", "")
+    n = set(words(q["q"])) - set(words("process policy procedure approach plan program method practice control standard schedule methodology"))
+    if len(n) < 2 and set(words(a)) and set(words(b)) and not set(words(a)) & set(words(b)) and not n & set(words(a + " " + b)):
+        return f"{x['id']} was asked under \"{short(a, 50)}\", this is under \"{short(b, 50)}\". Is it about the same thing?"
+    return ""
+
+
 def check(b, J, q, d, bad):
     """Checks one draft. Adds to bad what has to be fixed, returns what a person should look at."""
     n, flags = q["n"], []
@@ -1449,7 +1924,7 @@ def check(b, J, q, d, bad):
     if not src:
         bad.append(f"{n}: no source. An answer comes from the library, a document or a person")
         return None
-    texts, items = [], []
+    texts, items, came = [], [], []
     for i in src:
         try:
             t, where, old, x = b.source(str(i))
@@ -1457,6 +1932,9 @@ def check(b, J, q, d, bad):
             bad.append(f"{n}: {e}")
             return None
         texts.append(named(t, J["customer"]))
+        came.append(x)
+        if x and str(i) != "new" and theirs_only(x) and x["source"] != f"Sent to {J['customer']}" and len(set(words(a)) & set(words(theirs_only(x)))) > len(set(words(theirs_only(x)))) / 2:
+            flags.append(for_a_person(b, J, dict(x, a=theirs_only(x))))
         if x:
             items.append(x)
         if old:
@@ -1465,11 +1943,45 @@ def check(b, J, q, d, bad):
             flags.append(f"{i} was imported with a second answer from the same day: {short(x['doubt'], 160)}")
         if x and x.get("note"):
             flags.append(f"{i} comes with a note: {short(x['note'], 200)}")
-    no = unproven(a, texts + [b.cfg["name"], J["customer"]])
-    # "every quarter, not monthly" may repeat what they asked for, to say it isn't so
-    no = [x for x in no if not (x.lower() in q["q"].lower() and a.lower().count(x.lower()) == 1 and re.search(r"\b(?:not|rather than|instead of) (?:every |within |in |the |a )?" + re.escape(x), a, re.I))]
+    free = {k: files.clean(v).strip() for k, v in (d.get("more") or {}).items() if not ((q.get("more") or {}).get(k) or {}).get("options")}
+    chosen = any(v.lower() == pick.lower() for v in q.get("options") or [])
+    ours = "\n".join(x for x in ([pick] if not chosen and pick.lower() not in MILD else []) + [a] if x)
+    whose, asks = f"{b.cfg['name']} {J['customer']}", canon(q["q"])
+    # a fact that only the source's question holds: "Do you hold ISO 27001?" "No."
+    proof = [t if not x or lean(x.get("pick"), x["a"]) == "yes" or not re.match(VERB, x["q"].strip().lower()) else named(f"{x.get('pick', '')}\n{x['a']}", J["customer"]) for t, x in zip(texts, came)] + [whose]
+    no, loose = unproven(ours, proof), []
+    only = [x for x in no if x not in unproven(ours, texts + [whose])] if no else []
+    near_by = lambda x: next((l for l in sentences(canon(ours)) if x.lower() in l.lower()), "")
+    for x in list(no):
+        l, held = near_by(x), x.lower() in asks.lower()
+        # "every quarter, not monthly" may repeat what they asked for, to say it isn't so
+        if held and re.search(r"\b(?:not|rather than|instead of) (?:every |within |in |the |a )?" + re.escape(x), l, re.I) and canon(ours).lower().count(x.lower()) == 1:
+            no.remove(x)
+        elif x in PLAIN and (held or set(words(x)) <= set(words(" ".join(texts)))):
+            no.remove(x)
+        elif x in only:
+            no.remove(x)
+            if not re.search(NOT, l, re.I) and lean(pick, ours) != "no":
+                flags.append(f"{said(x)} is only in the question behind {', '.join(map(str, src))}, not in the answer to it")
+        elif x in PLAIN:
+            no.remove(x)
+            loose.append(x)
+        elif held and (lean(pick, ours) == "no" or re.search(NOT + r"|\b(?:than|beyond|exceeds?|you (?:ask|require|need)|your (?:requirement|limit))\b", l, re.I)):
+            no.remove(x)
+            flags.append(f"{said(x)} comes from their question, the source doesn't mention it")
+        elif re.match(r"\d+ " + UNIT, x) and any(int(p) + int(r) == int(x.split()[0]) for p, r in itertools.combinations(re.findall(r"\b(\d+) " + x.split()[1] + r"s?\b", " ".join(map(canon, texts)) , re.I), 2) if {p, r} <= set(re.findall(r"\d+", ours))):
+            no.remove(x)
+            flags.append(f"{said(x)} was worked out, no source says it")
     if no:
-        bad.append(f"{n}: not in {', '.join(map(str, src))}: {', '.join(no)}")
+        bad.append(f"{n}: not in {', '.join(map(str, src))}: {re.sub(r'(?<=[$€£])[0-9]{4,}', lambda m: f'{int(m[0]):,}', said(', '.join(no)))}")
+    if loose:
+        flags.append(f"{', '.join(loose)} isn't in the source by that name")
+    if ours:
+        flags += doubts(ours, texts, q["q"], whose + " " + " ".join(p["name"] for p in b.cfg.get("people", []) if p["name"] in " ".join(texts)))
+    if passed(ours):
+        flags.append(f"speaks of {passed(ours)}, which has passed")
+    if pick and a and {lean(pick), lean("", a)} == {"yes", "no"}:
+        flags.append(f"the pick says {pick}, the words say {lean('', a)}")
     if q.get("options"):
         hit = next((v for v in q["options"] if v.lower() == pick.lower()), None)
         if not hit and (pick or not a or not no_pick(q) and not d.get("ask")):
@@ -1488,34 +2000,38 @@ def check(b, J, q, d, bad):
         size = len(a.split()) if u.startswith("word") else len(a)
         if size > m:
             bad.append(f"{n}: {size} {u}s, the limit is {m}")
-    leak = b.leaks(a, J["customer"])
+    every = "\n".join([ours, *free.values()])
+    leak = b.leaks(every, J["customer"])
     if leak:
         bad.append(f"{n}: names another customer: {', '.join(leak)}")
+    for w in b.leaks(every, J["customer"], sure=False):
+        if w not in leak:
+            flags.append(f"may name another customer, {w}, unless that is just the word")
     for w in b.cfg.get("never", []):
-        if re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", a, re.I):
+        if re.search(r"(?<!\w)" + re.escape(fold(w)[0]) + r"(?!\w)", fold(every)[0], re.I):
             bad.append(f"{n}: says \"{w}\", which is on the never-say list")
     if re.search(r"\[[^\]]*\]|\{[^}]*\}|\bTBD\b|\bTBC\b|\bXX+\b|lorem ipsum", a):
         bad.append(f"{n}: still has a blank to fill in it")
     me = lean(pick, a)
     for x in items:
         it = lean(x.get("pick"), x["a"])
-        if any(same(s) == same(q["q"]) for s in [x["q"]] + x.get("also", [])):
+        if any(same(s) == same(whole(q)) for s in [x["q"]] + x.get("also", [])):
             if me and it and me != it:
                 flags.append(f"{x['id']} said {it} to this same question")
-        elif me and it and {me, it} == {"yes", "no"} and x is items[0] and pick and x.get("pick"):
+        elif me and it and {me, it} == {"yes", "no"} and x is items[0] and pick and x.get("pick") and not (me == "no" and limited(f"{q['q']} {a}", [x["a"]])):
             flags.append(f"{x['id']} says {it} and this says {me}. Right only if they ask it the other way round")
         els = b.against(x) if x["id"] in b.items and x is items[0] else []
         if els:
             flags.append(f"{x['id']} is contradicted by {', '.join(els[:3])}{f' and {len(els) - 3} more' if len(els) > 3 else ''}, which answer{'s' if len(els) == 1 else ''} nearly the same question")
     if a and not all(same(a) == same(named(x["a"], J["customer"])) for x in items[:1]):
-        mine, theirs = set(words(a)), set(words(" ".join(texts)))
-        if len(mine) >= 6 and len(mine - theirs) / len(mine) > .5:
+        mine, theirs = set(words(canon(a))) - {"yes", "no", "not"}, set(words(canon(" ".join([*texts, q["q"]]))))
+        if len(mine) >= 6 and len(mine - theirs) / len(mine) > .6:
             flags.append("mostly words that aren't in the source")
     if POINTS.fullmatch(a) or re.search(r"\b(same as|as|see) (above|below)\b", a, re.I):
         flags.append("points at another answer that may not be next to it here")
     far = ""
-    known = "new" in map(str, src) or any(same(t) == same(q["q"]) for x in items for t in [x["q"]] + x.get("also", []))
-    if not known and not {i for i, e in b.find(q["q"], 6) if e in (True, False)} & set(map(str, src)):
+    known = "new" in map(str, src) or any(same(t) == same(whole(q)) for x in items for t in [x["q"]] + x.get("also", []))
+    if not known and not {i for i, e in b.find(whole(q), 6) if e in (True, False)} & set(map(str, src)):
         far = next((f"{i} answers \"{b.items[i]['q']}\"" if i in b.items else f"{i} is from {b.source(i)[1]}" for i in map(str, src) if i != "new"), "")
     more = {}
     for k, v in (d.get("more") or {}).items():
@@ -1525,27 +2041,40 @@ def check(b, J, q, d, bad):
             bad.append(f"{n}: there is no column {k} to fill here")
         elif slot["options"] and v not in slot["options"]:
             bad.append(f"{n}: {k} has to be one of: {' / '.join(slot['options'])}")
-        elif b.leaks(v, J["customer"]):
-            bad.append(f"{n}: {k} names another customer")
         else:
             more[k] = v
-            loose = unproven(v, texts + [b.cfg["name"], J["customer"], q["q"]])
+            if slot["options"]:
+                continue
+            known_ = "\n".join(texts + [q["q"], slot["head"], whose, *(p["name"] for p in b.cfg.get("people", []))])
+            loose = unproven(v, [known_]) + strangers(v, known_)
             if loose:
                 flags.append(f"column {k} says {', '.join(loose[:3])}, which isn't in the source")
+            elif len(set(words(v))) >= 3 and len(set(words(v)) - set(words(known_))) > len(set(words(v))) / 2:
+                flags.append(f"column {k} is mostly words that aren't in the source")
     if d.get("note"):
         flags.append(str(d["note"]))
     if d.get("ask"):
         flags.append(f"waiting for {d['ask']}: {d.get('why', '')}")
-    return {"who": str(d.get("ask") or ""), "why": str(d.get("why") or "") if d.get("ask") else "", "far": far, "answer": a, "pick": pick, "extra": more, "from": [str(i) for i in src], "flags": flags, "state": "check" if flags else "draft"}
+    return {"who": str(d.get("ask") or ""), "why": str(d.get("why") or "") if d.get("ask") else "", "far": far, "answer": a, "pick": pick, "extra": more, "from": [str(i) for i in src], "flags": list(dict.fromkeys(flags)), "state": "check" if flags else "draft"}
 
 
 def fill(o):
     b = Book(o.dir)
     path, J = job(b, o.job)
-    Qs = {q["n"]: q for q in J["questions"]}
+    Qs, left = {q["n"]: q for q in J["questions"]}, []
     if o.same:
         clash = {x["id"] for p in b.clashes() for x in p[:2]}
-        L = [d for q in J["questions"] if q["state"] == "open" for d in [fresh_same(b, q)] if d and d["from"][0] not in clash]
+        L = []
+        for q in J["questions"]:
+            d = fresh_same(b, q) if q["state"] == "open" else None
+            if not d or d["from"][0] in clash:
+                continue
+            x = b.items[d["from"][0]]
+            why, other = for_a_person(b, J, x), under_another(x, q)
+            if why:
+                left.append(f"#{q['n']}: {why}")
+            else:
+                L.append(dict(d, note=other) if other else d)
     else:
         try:
             L = json.load(sys.stdin) if o.file == "-" else load(o.file)
@@ -1590,6 +2119,8 @@ def fill(o):
     save(os.path.join(path, "job.json"), J)
     if o.same:
         print(f"{many(done, 'question')} answered before in the same words, still in date, reused as it was" + (f". {held} didn't fit here and were left open" if held else ""))
+        for x in left:
+            print(f"LEFT FOR A PERSON {x}")
     else:
         print(f"Saved {done} of {len(L)}")
     if bad:
@@ -1606,6 +2137,21 @@ def count(J):
     return ", ".join(f"{c[k]} {name[k]}" for k in name if c[k]) or "no questions opened yet"
 
 
+def said(s):
+    """Spans as people write them: 24 hours."""
+    return re.sub(r"\b(\d+(?:\.\d+)?) " + UNIT + r"\b(?!s)", lambda m: m[0] + "s" * (m[1] != "1"), s)
+
+
+def barred(s):
+    """Someone else's text of several lines, so that none of them reads as a line of ours."""
+    return "\n   | ".join(x for x in re.split(r"[\r\n\v\f\x85\u2028\u2029]+", str(s)) if x.strip())
+
+
+def extra(q):
+    """What goes into the other columns of their form, which whoever approves has to see too."""
+    return [f"{k} \"{short(((q.get('more') or {}).get(k) or {}).get('head', ''), 40)}\": {barred(v)}" for k, v in (q.get("extra") or {}).items() if v]
+
+
 def next_(o):
     b = Book(o.dir)
     path, J = job(b, o.job)
@@ -1615,9 +2161,11 @@ def next_(o):
         o.n = len(L)
     lost = []
     for q in L[:o.n]:
-        print(f"#{q['n']} {('(' + q['id'] + ') ') if q.get('id') else ''}{('[' + short(q['section'], 50) + '] ') if q.get('section') else ''}{q['q']}")
+        print(f"#{q['n']} {('(' + short(q['id'], 30) + ') ') if q.get('id') else ''}{('[' + short(q['section'], 50) + '] ') if q.get('section') else ''}{barred(q['q'])}")
+        if q.get("after"):
+            print(f"  follows: {short(q['after'], 200)}")
         if q.get("options"):
-            print(f"  pick one: {' / '.join(q['options'])}" + (", or leave the pick out: this isn't a yes or no question" if no_pick(q) else "" if q.get("text") else ", no room for text"))
+            print(f"  pick one: {' / '.join(' '.join(str(v).split()) for v in q['options'])}" + (", or leave the pick out: this isn't a yes or no question" if no_pick(q) else "" if q.get("text") else ", no room for text"))
         elif q.get("choice"):
             print("  needs a pick" + (f": {' / '.join(q['hint'])}" if q.get("hint") else "") + (", or leave it out: this isn't a yes or no question" if no_pick(q) else ""))
         for k, m in (q.get("more") or {}).items():
@@ -1625,10 +2173,13 @@ def next_(o):
         if q.get("limit"):
             print(f"  at most {q['limit'][0]} {q['limit'][1]}s")
         if q.get("boxes"):
-            print(f"  boxes: {q['boxes']}")
-        hits = b.find(q["q"], o.top)
+            print(f"  boxes: {barred(q['boxes'])}")
+        hits = b.find(whole(q), o.top)
         for i, e in hits:
-            show_source(b, i, e, q["q"])
+            show_source(b, i, e, whole(q))
+        odd = at_odds(b, hits, whole(q))
+        if odd:
+            print(odd)
         if not any(e in (True, False) for _, e in hits):
             lost.append(q["n"])
         if not hits:
@@ -1693,6 +2244,11 @@ def status(o):
         print("\nLOOK AT")
         for q in L:
             print(f"  #{q['n']} {short(q['q'], 90)}\n      {('[' + q['pick'] + '] ') if q.get('pick') else ''}{short(q.get('answer', ''), 120)}\n      {'; '.join(q['flags'])}")
+    L = [(q["n"], x) for q in J["questions"] if q["state"] in ("draft", "check") for x in extra(q)]
+    if L:
+        print("\nALSO GOES IN, in the other columns of their form")
+        for n, x in L:
+            print(f"  #{n} column {short(x, 200)}")
     L = [q for q in J["questions"] if q["state"] in ("draft", "check") and q.get("far")]
     if L:
         print("\nMATCHED BY MEANING, not by words. Does each source answer what they ask?")
@@ -1719,7 +2275,9 @@ def show(o):
     want = nums(o.n) if o.n else [q["n"] for q in J["questions"]]
     for q in J["questions"]:
         if q["n"] in want:
-            print(f"#{q['n']} {q['state'].upper()} {q['q']}\n   {('[' + q['pick'] + '] ') if q.get('pick') else ''}{q.get('answer', '') or q.get('why', '') or q.get('had', '')}")
+            print(f"#{q['n']} {q['state'].upper()} {barred(q['q'])}\n   {('[' + q['pick'] + '] ') if q.get('pick') else ''}{barred(q.get('answer', '') or q.get('why', '') or q.get('had', ''))}")
+            for x in extra(q):
+                print(f"   column {x}")
             if q.get("from"):
                 print("   from " + "; ".join(f"{i} ({b.source(i)[1]})" for i in q["from"] if i not in b.items or not b.items[i].get("gone")) + (f". FLAG {'; '.join(q['flags'])}" if q.get("flags") else ""))
 
@@ -1742,7 +2300,7 @@ def sheet(o):
     if o.review:
         for r, q in enumerate(L, 5):
             lists[r, 7] = ["Yes", "Changed", "No"]
-            rows_.append([str(q["n"]), q["q"], q.get("pick", ""), q.get("answer", ""), "\n".join([clean_src(i) for i in q["from"]] + ([b.mask_all(q["far"], J["customer"])] if q.get("far") else [])), "\n".join((b.mask_all(x, J["customer"]) for x in q.get("flags", []))), "", ""])
+            rows_.append([str(q["n"]), q["q"], q.get("pick", ""), q.get("answer", ""), "\n".join([clean_src(i) for i in q["from"]] + ([b.mask_all(q["far"], J["customer"])] if q.get("far") else [])), "\n".join([b.mask_all(x, J["customer"]) for x in q.get("flags", [])] + ["Also goes in column " + x for x in extra(q)]), "", ""])
         note = due + "Choose Yes, Changed or No in the OK column. For Changed, write the right answer next to it. Save the file and send it back."
         data = files.workbook("Review", f"{J['customer']}: answers for {o.who} to approve", note, REVIEW, rows_, [6, 42, 10, 58, 26, 30, 11, 48], (7, 8), lists)
     else:
@@ -1762,6 +2320,7 @@ def back(o):
     """Takes in a sheet a colleague filled in."""
     b = Book(o.dir)
     path, J = job(b, o.job)
+    o.by = signed(b, o.by)
     f = files.read(o.file)
     s = next((x for x in getattr(f, "sheets", []) if x.get(4, 1) == "No."), None)
     review = bool(s) and s.get(4, 7) == "OK?"
@@ -1835,7 +2394,7 @@ def back(o):
         if mine:
             bad += [f"#{x}" for x in mine]
             continue
-        what, i, old = add_item(b, b.mask(q["q"], J["customer"]), b.mask(a or pick, J["customer"]), pick, f"{o.by} said", str(today()), by=o.by, until=until)
+        what, i, old = add_item(b, b.mask(whole(q), J["customer"]), b.mask(a or pick, J["customer"]), pick, f"{o.by} said", str(today()), by=o.by, until=until)
         for k in ("answer", "pick", "from", "flags", "far", "who", "why", "by"):
             q.pop(k, None)
         q.update({k: v for k, v in res.items() if v})
@@ -1863,11 +2422,16 @@ def approve(o):
     path, J = job(b, o.job)
     if not o.by:
         raise Bad("say who approved: --by \"Sam Ortiz\"")
+    o.by = signed(b, o.by)
     want = nums(o.n) if o.n else None
     if want is None and not o.clean:
         raise Bad("give the numbers, or --clean for every draft with nothing to look at")
     done, no = 0, []
     for q in J["questions"]:
+        end = passed(q.get("answer", "")) if q["state"] == "draft" else ""
+        if end and want is None:
+            q.update(state="check", flags=q.get("flags", []) + [f"speaks of {end}, which has passed"])
+            print(f"Not approved: #{q['n']} speaks of {end}, which has passed")
         if want is None and q["state"] == "draft" and not q.get("far") or want is not None and q["n"] in want and q["state"] in ("draft", "check"):
             q.update(state="approved", by=o.by, on=str(today()))
             done += 1
@@ -1890,7 +2454,7 @@ def export(o):
     if not L:
         raise Bad("nothing is approved yet. For a look before that, use --draft")
     for q in L:
-        leak = b.leaks(q.get("answer", ""), J["customer"])
+        leak = b.leaks("\n".join([q.get("answer", ""), "" if q.get("pick") in (q.get("options") or []) else q.get("pick", ""), *(q.get("extra") or {}).values()]), J["customer"])
         if leak:
             raise Bad(f"#{q['n']} names another customer: {', '.join(leak)}. Nothing was written")
     uv = uneven({"questions": L})
@@ -2010,15 +2574,15 @@ def keep(o):
         src = [b.items[i] for i in q["from"] if i in b.items]
         if src and src[0].get("gone") is None and same(named(src[0]["a"], J["customer"])) == same(a or src[0]["a"]) and lean(src[0].get("pick"), src[0]["a"]) == lean(pick, a):
             x = src[0]
-            if same(q["q"]) not in [same(s) for s in [x["q"]] + x.get("also", [])]:
-                b.write(x["id"], also=x.get("also", []) + [b.mask(q["q"], J["customer"])])
+            if same(whole(q)) not in [same(s) for s in [x["q"]] + x.get("also", [])]:
+                b.write(x["id"], also=x.get("also", []) + [b.mask(whole(q), J["customer"])])
                 n["another way of asking"] += 1
             if not b.stale(x) or q.get("by"):
                 b.write(x["id"], on=max(x["on"], q["on"]), by=q["by"], source=f"Sent to {J['customer']}", **({"until": ""} if b.stale(x) and x.get("until") else {}))
             n["used again"] += 1
             continue
         until = min((x["until"] for x in src if x.get("until")), default="")
-        what, i, old = add_item(b, b.mask(q["q"], J["customer"]), b.mask(a or pick, J["customer"]), pick, f"Sent to {J['customer']}", q["on"], by=q["by"], topic=b.mask(q.get("section", ""), J["customer"]), until=until)
+        what, i, old = add_item(b, b.mask(whole(q), J["customer"]), b.mask(a or pick, J["customer"]), pick, f"Sent to {J['customer']}", q["on"], by=q["by"], topic=b.mask(q.get("section", ""), J["customer"]), until=until)
         n[what] += 1
         if what == "changed":
             print(f"{i} CHANGED {short(old['q'], 80)}\n   was: {short(old['a'])}\n   now: {short(a or pick)}")

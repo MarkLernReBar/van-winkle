@@ -215,7 +215,7 @@ def back(A, b, J, path, o):
         del b.items["new"]
         if mine:
             return [m.split(": ", 1)[-1] for m in mine]
-        _, i, old = A.add_item(b, b.mask(q["q"], J["customer"]), b.mask(text or pick, J["customer"]), pick, f"{x.name} said", on, by=x.name, until=until)
+        _, i, old = A.add_item(b, b.mask(A.whole(q), J["customer"]), b.mask(text or pick, J["customer"]), pick, f"{x.name} said", on, by=x.name, until=until)
         for k in ("answer", "pick", "from", "flags", "far", "who", "why", "by"):
             q.pop(k, None)
         q.update({k: v for k, v in res.items() if v})

@@ -8,6 +8,8 @@ def write(A, b, J, out):
     if J:
         for q in J["questions"]:
             qs.append({k: q[k] for k in ("n", "id", "section", "q", "state", "answer", "pick", "from", "flags", "far", "who", "why", "by", "had") if q.get(k)})
+            if A.extra(q):
+                qs[-1]["extra"] = A.extra(q)
             for i in q.get("from", []):
                 try:
                     t, where, old, x = b.source(i)
@@ -52,7 +54,7 @@ const day=s=>s?new Date(s+'T12:00').toLocaleDateString(undefined,{month:'short',
 const S={approved:'Approved',draft:'Drafted',check:'To look at',ask:'Waiting for someone',open:'Still to do',theirs:'Filled in by them',skip:'Skipped'},by=Object.fromEntries(D.lib.map(x=>[x.id,x]));
 const of=k=>D.qs.filter(q=>k.includes(q.state)),fill=s=>E(s).replace(/\{customer\}/g,D.job?E(D.job.customer):'the customer');
 const from=q=>(q.from||[]).map(i=>{const s=D.src[i];return`<details><summary>Source: ${E(s.where)}${s.by?', checked by '+E(s.by):''}${s.old?', out of date':''}</summary><p>${fill(s.text)}</p></details>`}).join('');
-const row=q=>`<div class="qa"><p class="no">${E(q.id||q.n)}</p><p>${E(q.q)}</p><div>${q.state=='ask'?`<p>${E(q.why||'Nobody has answered this yet')}</p><span class="who dim">Waiting for ${E(q.who)}</span>`:q.state=='open'?'<p class="dim">Still to do</p>':q.state=='theirs'?`<p class="dim">Already in their file: ${E(q.had)}</p>`:q.state=='skip'?`<p class="dim">Skipped. ${E(q.why)}</p>`:`<p class="an">${q.pick?`<span class="pick">${E(q.pick)}</span>`:''}${E(q.answer)}</p>${(q.flags||[]).map(f=>`<span class="${q.state=='check'?'need':'dim'}">${E(f)}</span>`).join('')}${q.far&&q.state!='approved'?`<span class="dim">Matched by meaning: ${E(q.far)}</span>`:''}${from(q)}${q.by?`<span class="who dim">Approved by ${E(q.by)}</span>`:''}`}</div></div>`;
+const row=q=>`<div class="qa"><p class="no">${E(q.id||q.n)}</p><p>${E(q.q)}</p><div>${q.state=='ask'?`<p>${E(q.why||'Nobody has answered this yet')}</p><span class="who dim">Waiting for ${E(q.who)}</span>`:q.state=='open'?'<p class="dim">Still to do</p>':q.state=='theirs'?`<p class="dim">Already in their file: ${E(q.had)}</p>`:q.state=='skip'?`<p class="dim">Skipped. ${E(q.why)}</p>`:`<p class="an">${q.pick?`<span class="pick">${E(q.pick)}</span>`:''}${E(q.answer)}</p>${(q.extra||[]).map(x=>`<span class="who">Column ${E(x)}</span>`).join('')}${(q.flags||[]).map(f=>`<span class="${q.state=='check'?'need':'dim'}">${E(f)}</span>`).join('')}${q.far&&q.state!='approved'?`<span class="dim">Matched by meaning: ${E(q.far)}</span>`:''}${from(q)}${q.by?`<span class="who dim">Approved by ${E(q.by)}</span>`:''}`}</div></div>`;
 const list=L=>{let h='',s=null;L.forEach(q=>{if((q.section||'')!=s){s=q.section||'';h+=s?`<h2>${E(s)}</h2>`:''}h+=row(q)});return h};
 const P={
 now(){const c=of(['check']),w={};of(['ask']).forEach(q=>(w[q.who]=w[q.who]||[]).push(q));const n=Object.keys(S).filter(k=>of([k]).length);
