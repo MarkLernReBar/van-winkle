@@ -24,6 +24,11 @@ def warnings(A, b, J, q):
     return [b.mask_all(x, J["customer"]) for x in q.get("flags", []) + (["matched by meaning, not by words: " + q["far"]] if q.get("far") else [])]
 
 
+def shown(A, b, J, q):
+    """The warnings as the page has them. What someone noted in the library for colleagues who keep it stays there."""
+    return [re.sub(r"^(\w+) comes with a note: .*", r"\1, where this comes from, has a note in the library. Ask whoever shared this page what it says", x, flags=re.S) for x in warnings(A, b, J, q)]
+
+
 def seal(A, b, J, q):
     """What an approval on the page is an approval of: these words, with these warnings."""
     return sha(words(q), "\n".join(warnings(A, b, J, q)))
@@ -35,6 +40,8 @@ def state(path):
 
 def out(A, b, J, path):
     st = A.load(state(path), None) or {"key": secrets.token_hex(8), "versions": {}, "done": {}, "taken": {}, "told": {}, "approved": {}, "names": {}, "seen": {}}
+    if st.pop("down", None):  # the last page is gone: this is a new one, with an empty database
+        st.update(key=secrets.token_hex(8), versions={}, done={}, taken={}, told={})
     clean = lambda s: b.mask_all(str(s), J["customer"])
     parts, part, size, skipped = [], [], 0, 0
     for q in J["questions"]:
@@ -50,7 +57,7 @@ def out(A, b, J, path):
                 src.append("a source that was retired since")
         text = bool(q.get("text") or J["kind"] == "list")
         x = {"n": n, "id": q.get("id", ""), "sec": q.get("section", ""), "q": q["q"], "state": q["state"], "who": q.get("who", ""), "why": clean(q.get("why", "")), "pick": q.get("pick", ""), "a": q.get("answer", ""),
-             "src": src, "warn": warnings(A, b, J, q), "by": q.get("by", ""), "text": text, "lim": q.get("limit"),
+             "src": src, "warn": shown(A, b, J, q), "by": q.get("by", ""), "text": text, "lim": q.get("limit"),
              "opts": q.get("options") or (q.get("hint") or ["Yes", "No", "Partial", "N/A"] if q.get("choice") else []),
              "free": J["kind"] == "list" and not q.get("options") or A.no_pick(q), "h": words(q), "seal": seal(A, b, J, q),
              "done": [v[0] for k, v in st["done"].items() if k.split("/")[1] == str(n)], "told": clean(st["told"].get(str(n), ""))}
@@ -91,20 +98,49 @@ def now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def unread(A, path):
+    """What to say before the questionnaire is sent: people may have written on its page since it was last read."""
+    st = A.load(state(path), None)
+    if not st or st.get("down"):
+        return ""
+    at = st.get("read")
+    if at and (datetime.now(timezone.utc) - datetime.strptime(at + "+0000", "%Y-%m-%dT%H:%M:%SZ%z")).total_seconds() < 900:
+        return ""
+    return "NOTE: this questionnaire has a live page" + (f", last read {at[:16].replace('T', ' ')} UTC" if at else ", and nothing has been read back from it") + ". Answers and approvals given there since are not in this file. Read the page, then: live <job> back. If the page is gone: live <job> down"
+
+
+def down(A, path):
+    """The page was deleted. Who approved what is kept."""
+    st = A.load(state(path), None)
+    if not st:
+        raise A.Bad("this questionnaire has no live page")
+    st["down"] = now()
+    A.save(state(path), st)
+    print("Noted that the page is gone. If it isn't, delete it: that erases its questions and answers too. The record of who approved what on it is kept here")
+
+
 def read(A, paths):
     """(documents by id, names by sign-in) from whatever the database tools saved: one JSON value, or one to a line."""
-    docs, names = {}, {}
+    docs, names, more, ends = {}, {}, 0, 0
 
     def walk(x, key=""):
+        nonlocal more, ends
+        if isinstance(x, dict) and "nextCursor" in x:
+            more, ends = more + bool(x["nextCursor"]), ends + (not x["nextCursor"])
         if isinstance(x, list):
             for y in x:
                 walk(y)
+        elif isinstance(x, dict) and x.get("tooLarge"):
+            raise A.Bad(f"the database left out what {A.short(str(x.get('path') or x.get('id')), 60)} holds, because it is too large to list. Read the collection again, a few documents at a time and saved to a file. Nothing was taken in")
         elif isinstance(x, dict) and isinstance(x.get("data"), dict) and isinstance(x.get("id") or x.get("path"), str):
-            docs[str(x.get("path") or x["id"]).split("/")[-1]] = x  # and no further: what is inside was typed by someone
+            if str(x.get("path") or "").count("/") < 2:  # someone can also write below their own document. That is nothing of ours
+                docs[str(x.get("path") or x["id"]).split("/")[-1]] = x  # and no further: what is inside was typed by someone
         elif isinstance(x, dict) and isinstance(x.get("name"), str):
             names[str(x.get("id") or key)] = " ".join(A.files.clean(x["name"]).split())[:80]
         elif isinstance(x, dict):
             for k, y in x.items():
+                if isinstance(y, str) and k.startswith("u_"):
+                    y = {"name": y}
                 walk(y, k)
     for p in paths:
         with open(p, encoding="utf-8-sig") as f:
@@ -112,12 +148,17 @@ def read(A, paths):
         try:
             walk(json.loads(s))
         except (ValueError, RecursionError):
-            for l in s.splitlines():
+            for l in s.split("\n"):  # and not splitlines, which also cuts at characters people paste into their answers
                 if "{" in l:
                     try:
-                        walk(json.loads(l[l.index("{"):].rstrip(" ,")))
+                        x = json.loads(l[l.index("{"):].rstrip(" ,\r"))
                     except (ValueError, RecursionError):
-                        pass
+                        if re.match(r'\s*\{\s*"(id|path|data)"', l):
+                            raise A.Bad(f"{p} is cut off or damaged, at: {A.short(l, 80)}. Save what the database gave again, whole. Nothing was taken in")
+                        continue
+                    walk(x)
+    if more and ends < 2:
+        raise A.Bad("these files aren't everything: the database said there is more. Read job and says again, every page of each, and give me all the files. Nothing was taken in")
     return docs, names
 
 
@@ -145,12 +186,12 @@ class Said:
 
 def back(A, b, J, path, o):
     st = A.load(state(path), None)
-    if not st:
-        raise A.Bad("this questionnaire has no live page yet. Make one with: live <job> out")
+    if not st or st.get("down"):
+        raise A.Bad("this questionnaire has no live page now. Make one with: live <job> out")
     docs, names = read(A, o.files)
     info = docs.get("info", {}).get("data", {})
     if info.get("key") != st["key"]:
-        raise A.Bad("these files aren't from this questionnaire's page. Read its job and says collections, whole, and give me every file" + (f" (this is {A.short(info['customer'])})" if isinstance(info.get("customer"), str) else ""))
+        raise A.Bad("these files aren't from this questionnaire's page. Read its job and says collections, whole, and give me every file" + (f". These are from a page for {A.short(info['customer'])}. If the page is an old one, delete it and publish a new one from: live <job> out" if isinstance(info.get("customer"), str) else ""))
     for x in o.who or []:
         k, _, v = x.partition("=")
         if not v.strip():
@@ -166,6 +207,8 @@ def back(A, b, J, path, o):
     for uid, d in sorted(people.items()):
         for slot, into in (("a", a), ("ok", ok)):
             for n, e in (d["data"].get(slot) or {}).items() if isinstance(d["data"].get(slot) or {}, dict) else []:
+                if e is None:  # cleared to make room
+                    continue
                 if n not in Qs or not isinstance(e, dict):
                     bad.append(f"{names.get(uid) or uid}: something that isn't an answer to one of these questions")
                     continue
@@ -185,7 +228,8 @@ def back(A, b, J, path, o):
         if not any(x.new for x in a.get(n, []) + ok.get(n, [])):
             raise A.Bad(f"nobody on the page said anything new about #{n}")
     done = lambda x: st["done"].__setitem__(x.key, x.mark)
-    quote = lambda x: "agrees with our words" if x.t == "agree" else f"{('[' + x.pick + '] ') if x.pick else ''}\"{A.short(x.text, 300)}\""
+    typed = lambda s, n=110: A.short(s, n).replace('"', "'")  # so that nothing typed there can close the quotes it is shown in
+    quote = lambda x: "agrees with our words" if x.t == "agree" else f"{('[' + typed(x.pick) + '] ') if x.pick else ''}\"{typed(x.text, 300)}\""
     ours = lambda q: f"{('[' + q['pick'] + '] ') if q.get('pick') else ''}\"{A.short(q.get('answer', ''), 300)}\"" + (f", approved by {q['by']}" if q["state"] == "approved" else "")
     count = {"in": 0, "ok": 0}
 
@@ -249,9 +293,9 @@ def back(A, b, J, path, o):
                 if not q["flags"]:
                     del q["flags"]
                 q["who"] = to
-                lines.append(f"{no} {x.name} says it isn't theirs, now waiting for \"{to}\"" + (f": \"{A.short(x.why)}\"" if x.why else ""))
+                lines.append(f"{no} {x.name} says it isn't theirs, now waiting for \"{typed(to)}\"" + (f": \"{typed(x.why)}\"" if x.why else ""))
             else:
-                lines.append(f"{no} {x.name} says it isn't theirs, but it isn't waiting for \"{x.was}\" any more")
+                lines.append(f"{no} {x.name} says it isn't theirs, but it isn't waiting for \"{typed(x.was)}\" any more")
             done(x)
         cur, C = words(q), []
         for x in said:
@@ -269,7 +313,7 @@ def back(A, b, J, path, o):
                     done(x)
             elif x.t == "answer" and re.match(r"\W*(i )?(do ?n[o']?t know|not sure|no idea|unsure|tbd|\?+$)", x.text.replace("’", "'"), re.I):
                 if x.new:
-                    lines.append(f"{no} {x.name} doesn't know: \"{A.short(x.text)}\"")
+                    lines.append(f"{no} {x.name} doesn't know: \"{typed(x.text)}\"")
                     done(x)
             elif x.t == "answer" and (x.text or x.pick):
                 C.append(x)
@@ -289,7 +333,7 @@ def back(A, b, J, path, o):
                 lines.append(f"{no} NOT APPROVED: {x.name} approved words or warnings that have changed since, and has to look again")
                 done(x)
             elif x.t == "no" and not fits:
-                lines.append(f"{no} {x.name} said no to words that have changed since" + (f": \"{A.short(x.why)}\"" if x.why else ""))
+                lines.append(f"{no} {x.name} said no to words that have changed since" + (f": \"{typed(x.why)}\"" if x.why else ""))
                 done(x)
             elif x.t == "no":
                 note = f"{x.name} says no" + (f": {x.why}" if x.why else "")
@@ -301,7 +345,7 @@ def back(A, b, J, path, o):
                     q["flags"] = [f for f in q.get("flags", []) if not f.startswith(x.name)] + [note]
                     q["state"] = "check"
                     q.pop("by", None)
-                lines.append(f"{no} {x.name} says no to " + (f"{who.name}'s answer" if who else "ours") + (f": \"{A.short(x.why)}\"" if x.why else ""))
+                lines.append(f"{no} {x.name} says no to " + (f"{who.name}'s answer" if who else "ours") + (f": \"{typed(x.why)}\"" if x.why else ""))
                 done(x)
             else:
                 if x.t == "" and st["approved"].get(n, {}).get("id") == x.uid and q["state"] == "approved" and st["approved"][n]["words"] == cur:
@@ -359,6 +403,7 @@ def back(A, b, J, path, o):
                     done(c)
         elif fresh:
             open_.append(f"{no} THEY DISAGREE. " + ". ".join(f"{c.name}: {quote(c)}" for c in fresh) + f". Here: {ours(q)}")
+    st["read"] = now()
     b.commit()
     A.save(os.path.join(path, "job.json"), J)
     A.save(state(path), st)
@@ -368,7 +413,7 @@ def back(A, b, J, path, o):
     if twice:
         print(f"NOTE: two different sign-ins are called {', '.join(sorted(twice))}")
     if not people:
-        print("Nobody has said anything on the page yet")
+        print("There is nothing from the says collection in these files. If you read it and it was empty, nobody has written anything yet. If you didn't, read it and run this again")
     for x in lines:
         print("  " + x)
     for title, L in (("NOT TAKEN IN, and the page will tell them why after the next: out", bad), ("SOMEONE HAS TO CHOOSE, then --take \"4:Name\" for the page's or --keep 4 for the one here", open_)):

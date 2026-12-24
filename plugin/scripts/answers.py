@@ -1884,6 +1884,9 @@ def approve(o):
 def export(o):
     b = Book(o.dir)
     path, J = job(b, o.job)
+    import live as page
+    if page.unread(sys.modules[__name__], path):
+        print(page.unread(sys.modules[__name__], path))
     ok = {"approved"} | ({"draft", "check"} if o.draft else set())
     L = [q for q in J["questions"] if q["state"] in ok]
     left = [q["n"] for q in J["questions"] if q["state"] not in ok | {"skip", "theirs"}]
@@ -2031,7 +2034,7 @@ def forget(o):
     if not o.yes:
         raise Bad(f"this erases {o.job} and its files for good. The library keeps what it learned. Add --yes")
     d = job_dir(b, o.job)
-    if os.path.exists(os.path.join(d, "live.json")):
+    if not load(os.path.join(d, "live.json"), {"down": 1}).get("down"):
         print("NOTE: its live page is still up, with the questions and answers on it. Only deleting the page takes it down")
     shutil.rmtree(d)
     if os.path.exists(b.p("answers.html")):  # a page made earlier may show it. view makes it again
@@ -2053,7 +2056,7 @@ def live(o):
     b = Book(o.dir)
     path, J = job(b, o.job)
     me = sys.modules[__name__]
-    return page.out(me, b, J, path) if o.what == "out" else page.back(me, b, J, path, o)
+    return page.out(me, b, J, path) if o.what == "out" else page.down(me, path) if o.what == "down" else page.back(me, b, J, path, o)
 
 
 def repair(o):
@@ -2154,7 +2157,7 @@ def main(argv=None):
     cmd("repair", repair, ("--yes", dict(action="store_true")))
     cmd("view", view, ("job", dict(nargs="?")), ("--out", {}))
     bid.commands(cmd, sys.modules[__name__])
-    cmd("live", live, JOB, ("what", dict(choices=["out", "back"])), ("files", dict(nargs="*", help="with back: what the page's database gave")), ("--take", dict(action="append", help='use the page\'s answer: 4, or "4:Priya Nair"')), ("--keep", dict(nargs="+", help="keep the answer here: 4 9")), ("--who", dict(action="append", help='who a sign-in is: "u_abc=Priya Nair"')))
+    cmd("live", live, JOB, ("what", dict(choices=["out", "back", "down"])), ("files", dict(nargs="*", help="with back: what the page's database gave")), ("--take", dict(action="append", help='use the page\'s answer: 4, or "4:Priya Nair"')), ("--keep", dict(nargs="+", help="keep the answer here: 4 9")), ("--who", dict(action="append", help='who a sign-in is: "u_abc=Priya Nair"')))
     o = p.parse_args(argv)
     try:
         if o.cmd in READS:

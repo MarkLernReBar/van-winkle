@@ -32,9 +32,9 @@ The script finds most requirements, not all. In two tenders it had never seen it
 
 ## One link instead of sheets
 
-Say "share it with the team" and Claude puts the questionnaire on a private page. Each colleague sees their own questions first, with our draft and where it came from, and answers, agrees or passes it on, from a phone or a computer. Several people can work at once, and an answer typed on a bad connection is kept and sent later. The approver you choose approves there, by their own sign-in.
+Say "share it with the team" and Claude puts the questionnaire on a private page. Each colleague sees their own questions first, with our draft and where it came from, and answers, confirms or passes them on, from a phone or a computer. An answer typed on a bad connection is kept and sent later. The approver you choose approves there, with their own sign-in. What they write reaches your files the next time you ask Claude to fetch it, not by itself.
 
-It needs a Claude plan where pages can have a database and be shared with colleagues, and everyone signed in. Everyone you share it with can read every question, draft and answer on it. It leaves out your library, and the names of the other customers it knows. Delete the page and its data goes with it. Without all that, the Excel sheets still work.
+It needs a Claude plan with colleagues on it, such as Team or Enterprise: people outside your organization can't answer there. Everyone you share it with can read every question, draft and answer on it. Your library, its private notes and the names of other customers it knows stay out. Delete the page and its data goes too. Without such a plan, or for one person outside it, the Excel sheets still work.
 
 ## What it works with
 
@@ -57,7 +57,7 @@ What has been tried, so you know what you're trusting:
 
 What hasn't:
 
-- The live page with real colleagues. It was tested with three made-up people at once in a browser, against a stand-in for the database, and in Claude's own page preview as one person.
+- The live page with real colleagues. It was tested with three made-up people at once in a browser, against a stand-in for the database, and in Claude's own page preview, one person at a time.
 - A questionnaire a customer actually sent, start to finish.
 - The finished files opened in Microsoft Excel or Word. They were checked with LibreOffice and by reading them back.
 - A real export from Loopio or Responsive. The import follows the columns in Loopio's help pages and connector, and descriptions of Responsive's export, tested on files made to match.
