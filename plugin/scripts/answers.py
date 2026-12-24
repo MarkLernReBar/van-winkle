@@ -2180,6 +2180,12 @@ def show_source(b, i, exact=False, q=None, room=700):
         print("     " + (f"Under \"{short(h, 80)}\": " if h else "") + short(t, room))
 
 
+def flipped(q, p):
+    """Two questions where a yes to one is a no to the other: kept inside the US, stored outside it; allowed, prohibited."""
+    ban = r"\b(?:prohibit|forbid|forbidden|disallow|banned|not (?:allowed|permitted))"
+    return "outside" in turned(q, p) or bool(re.search(ban, q, re.I)) != bool(re.search(ban, p, re.I)) and len(set(words(q)) & set(words(p))) >= 2
+
+
 def turned(q, p):
     """What makes two questions that look alike ask for opposite answers."""
     r, y = (set(re.findall(r"\w+", re.sub(r"\bif not\b|\bwhether or not\b|\bnot limited to\b", "", plainly(t)))) for t in (q, p))
@@ -2219,7 +2225,8 @@ def find(o):
     if not hits:
         print("Nothing in the library or the documents mentions this")
     elif len(hits) >= o.n:
-        print(f"The {o.n} best only. For every answer with these words: list {' '.join(map(shlex.quote, sorted(set(re.findall(r'[^\W_]{3,}', q)) - STOP)[:6]))}")
+        w = " ".join(map(shlex.quote, sorted(set(re.findall(r"[^\W_]{3,}", q)) - STOP)[:6]))
+        print(f"The {o.n} best only. For every answer with these words: list {w}")
 
 
 def list_(o):
@@ -2773,9 +2780,6 @@ def check(b, J, q, d, bad):
     for w in b.leaks(every, J["customer"], sure=False):
         if w not in leak:
             flags.append(f"may name another customer, {w}, unless that is just the word")
-    hole = re.search(r"\[(?:your |customer |company |project )?(?:name|title|phone|email|date|number|company|customer|amount|insert[^\]]*|xx+)\]|\{\{[^{}]*\}\}|<insert[^>]*>", a, re.I)
-    if hole:
-        bad.append(f"{n}: \"{hole[0]}\" still has to be filled in. Ask the user, or a colleague")
     for w in b.cfg.get("never", []):
         if re.search(r"(?<!\w)" + re.escape(fold(w)[0]) + r"(?!\w)", fold(every)[0], re.I):
             bad.append(f"{n}: says \"{w}\", which is on the never-say list")
@@ -2787,7 +2791,9 @@ def check(b, J, q, d, bad):
         if any(same(s) == same(whole(q)) for s in [x["q"]] + x.get("also", [])):
             if me and it and me != it:
                 flags.append(f"{x['id']} said {it} to this same question")
-        elif me and it and {me, it} == {"yes", "no"} and x is items[0] and pick and x.get("pick") and not (me == "no" and limited(f"{q['q']} {a}", [x["a"]])):
+        elif me and me == it and me in ("yes", "no") and x is items[0] and flipped(q["q"], x["q"]):
+            flags.append(f"{x['id']} says {it} to the opposite question, \"{short(x['q'], 100)}\", so this is probably {'no' if me == 'yes' else 'yes'}")
+        elif me and it and {me, it} == {"yes", "no"} and x is items[0] and pick and x.get("pick") and not flipped(q["q"], x["q"]) and not (me == "no" and limited(f"{q['q']} {a}", [x["a"]])):
             flags.append(f"{x['id']} says {it} and this says {me}. Right only if they ask it the other way round")
         els = b.against(x) if x["id"] in b.items and x is items[0] else []
         if els:

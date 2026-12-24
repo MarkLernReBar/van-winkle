@@ -76,7 +76,14 @@ class Slips(Base):
     def test_a_template_is_not_an_answer(self):
         self.add("Who is our contact?", "[Name], [title], will be your contact.")
         self.ask("Who is our contact?")
-        self.assertIn("filled in", self.fill("j", {"n": 1, "answer": "[Name], [title], will be your contact.", "from": ["A1"]}, ok=False))
+        self.assertIn("blank to fill in", self.fill("j", {"n": 1, "answer": "[Name], [title], will be your contact.", "from": ["A1"]}, ok=False))
+
+    def test_the_opposite_question(self):
+        for theirs, ours in (("Is all of our data kept inside the United States?", "Is customer data ever stored outside the United States?"), ("Are shared administrator accounts prohibited?", "Do you allow shared administrator accounts?")):
+            bad, flags = self.draft((ours, "No", "No. We never do that."), "No", "No. We never do that.", q=theirs)
+            self.assertIn("opposite question", " ".join(flags))
+            bad, flags = self.draft((ours, "No", "No. We never do that."), "Yes", "Yes. We never do that.", q=theirs)
+            self.assertNotIn("Right only if", " ".join(flags))
 
     def test_two_answers_in_one_form(self):
         self.add("How many trial runs do you do?", "We do three trial runs. We do two trial runs.")
