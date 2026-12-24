@@ -131,9 +131,16 @@ def no_pick(q):
 
 
 def heading_picks(s):
-    """The choices, when a column with no dropdown names them in its heading: Yes / No / Partial."""
-    m = re.search(r"\byes\b(?:\s*(?:/|,|\||\bor\b)\s*(?:no|partial(?:ly)?|partly|n/a|na|not applicable)\b)+", s, re.I)
-    return re.findall(r"yes|not applicable|n/a|\bna\b|\bno\b|partially|partial|partly", m[0], re.I) if m else []
+    """The choices, when a column with no dropdown names them in its heading: Yes / No / Partial, or (F/P/N)."""
+    m = re.search(r"\byes\b(?:\s*(?:/|,|\||\bor\b)\s*(?:no|in[- ]part|partial(?:ly)?|partly|n/a|na|not applicable)\b)+", s, re.I)
+    if m:
+        return re.findall(r"yes|not applicable|n/a|\bna\b|\bno\b|in[- ]part|partially|partial|partly", m[0], re.I)
+    for x in re.findall(r"\(([^()]{3,160})\)", s) + [s]:
+        L = [v.split("=")[0].strip(" .:\n") for v in re.split(r"\s*(?:[/|,;\n]|\bor\b)\s*", re.sub(r"\bn/a\b", "N\0A", x, flags=re.I))]
+        L = [v.replace("\0", "/") for v in L if v]
+        if 2 <= len(L) <= 8 and len(set(L)) == len(L) and (all(re.fullmatch(r"[A-Z]{1,2}|N/A", v) for v in L) or sum(bool(files.CHOICE.fullmatch(v)) for v in L) > len(L) / 2 and all(len(v.split()) < 4 for v in L)):
+            return L
+    return []
 
 
 def many(n, w):
@@ -567,38 +574,56 @@ def disagree(x, y):
 
 # --- finding the questions in a file ---
 
-Q = re.compile(r"\b(question|requirement|control|inquiry|criteria|criterion|query|description|specification|ask)s?\b", re.I)
-A = re.compile(r"\b(response|answer|comment|explanation|detail|narrative|reply|remark|note|justification|additional information|supplier|bidder|vendor)s?\b", re.I)
+Q = re.compile(r"\b(questions?|requirements?|controls?|inquir(y|ies)|criteria|criterion|query|queries|descriptions?|specifications?|asks?|qualifications?|capabilit(y|ies)|features?|functionalit(y|ies)|frage|pregunta|exigence|anforderung|requisito)\b|שאלה|דרישה|السؤال|المتطلب", re.I)
+A = re.compile(r"\b(responses?|answers?|comments?|explanations?|details?|narratives?|reply|remarks?|notes?|justifications?|additional information|supplier|bidder|vendor|réponse|antwort|respuesta|resposta|commentaires?|bemerkung(en)?|comentarios?)\b|תשובה|הערות|الإجابة|ملاحظات", re.I)
 C = re.compile(r"(yes\s*/\s*no|y\s*/\s*n\b|\bcompl(y|ies|iant|iance)\b|\bmeets?\b|\bin place\b|\bstatus\b|\bsupported\b|\bcode\b)", re.I)
-I = re.compile(r"^\W*((question|ques|q|req(uirement)?|control|item|section|criteri(a|on)|s)?[\s./]*(#|no|num|number|id|ref|reference|n)|item)\W*$", re.I)
-MORE = re.compile(r"\b(comment|explanation|detail|additional information|narrative|justification|remark|note|description)s?\b", re.I)
-THEIRS = re.compile(r"\b(internal|scor\w+|weight\w*|points?|reviewer|analyst|guidance|instructions?|category|priority|control|specification|title|domain|csc|for .{1,20} use)\b", re.I)
-OTHER = re.compile(r"\b(evidence|attachment|link|url|mapping|framework|weight|score|points|internal|for .{1,20} use|reviewer|guidance|instructions?)\b", re.I)
+I = re.compile(r"^\W*((question|ques|q|req(uirement)?|control|item|section|criteri(a|on)|s)?[\s./]*(#|no|num|number|id|ref|reference|n|nr|n°|n\.º)|item)\W*$", re.I)
+MORE = re.compile(r"\b(comments?|explanations?|details?|additional information|narratives?|justifications?|remarks?|notes?|descriptions?|commentaires?|bemerkung(en)?|comentarios?|explain|if (yes|no|so|not))\b|הערות|ملاحظات", re.I)
+THEIRS = re.compile(r"\b(internal|scor\w+|weight\w*|points?|reviewer|analyst|assessor|guidance|instructions?|category|priority|control|specification|title|domain|csc|risk (level|rating|impact)|for .{1,20} use)\b", re.I)
+OTHER = re.compile(r"\b(evidence|attachment|link|url|mapping|framework|weight(ing|age)?|score|points|internal|for .{1,20} use|reviewer|guidance|instructions?|(review|assessment) status)\b", re.I)
+SET = re.compile(r"^\W*(is (this|it) )?(mandatory|required|desirable|optional|obligatory|moscow|must|importance|criticality|priority)\b(?!.*\b(response|answer|vendor|supplier|bidder)\b)", re.I)  # what the customer has decided already
+FIELD = re.compile(r"\b(name|address|phone|telephone|mobile|fax|e-?mail|website|web site|url|years?|number|employees|headcount|contact|title|city|state|country|zip|post ?code|postal|tax|vat|duns|ein|fein|uei|abn|acn|cage|registration|registered|revenue|turnover|founded|established|incorporat\w+|ownership|parent company|subsidiar\w+|industry|headquarters|legal|company|date)\b", re.I)
 
 
-def layout(s, forced=None):
+def layout(s, forced=None, start=1):
     """Which column is which: {"q","text","choice","id","rows":[a,b]} or None. "sure" when the sheet has headings that say so."""
     if forced:
         return dict({"id": None, "text": None, "choice": None}, **forced)
     R, W = s.size()
     if s.name == "Text":
-        return {"q": 1, "text": 2, "choice": 3 if s.lists else None, "id": None, "rows": [1, R]} if any(files.asks(v) for (r, c), v in s.cells.items() if c == 1 and r not in getattr(s, "headings", ())) else None
+        return {"q": 1, "text": 2, "choice": 3 if s.lists else None, "id": None, "rows": [1, R]} if s.asked else None
     best = None
-    for r in range(1, min(R, 40) + 1):
-        cs = {c: s.get(r, c) for c in range(1, W + 1) if s.get(r, c) and len(s.get(r, c)) < 90}
-        ids = [c for c, v in cs.items() if I.match(v)]
-        qs = [c for c, v in cs.items() if Q.search(v) and c not in ids and not files.asks(v)]
-        body = {c: [s.get(k, c) for k in range(r + 1, R + 1) if s.get(k, c)] for c in range(1, W + 1)}
-        if not qs and sum(bool(A.search(v)) for v in cs.values()) > 1:  # the heading over the questions is a topic, or missing
-            left = [c for c in range(1, min(c for c, v in cs.items() if A.search(v))) if sum(map(files.asks, body[c])) > 1]
-            qs = left[-1:]
-        if not qs or len(cs) < 2:
+    for r in range(start, min(R, start + 159) + 1):
+        if best and r >= start + 40:
+            break
+        raw = {c: s.get(r, c) for c in range(1, W + 1) if s.get(r, c) and len(s.get(r, c)) < (90 if not A.match(s.get(r, c)) and c not in (best or [0, {}])[1].values() else 200)}
+        cs, low = {c: v.replace("_", " ") for c, v in raw.items()}, r
+        over = [m for m in s.merged if m[0] == r and m[3] > m[1] and (r, m[1]) in s.cells]
+        under = {c: s.get(r + 1, c) for c in range(1, W + 1) if s.get(r + 1, c)} if over and r < R else {}
+        if len(cs) > 1 and under and all(len(v) < 60 and any(m[1] <= c <= m[3] for m in over) for c, v in under.items()):  # headings in two rows
+            cs, low = {**cs, **{c: v.replace("_", " ") for c, v in under.items()}}, r + 1
+        if len(cs) < 2 or re.fullmatch(r"[A-Z]{0,5}[-.]?\d+([-.]\d+)*", raw.get(min(cs), "")):  # a numbered row is a question, not the headings
             continue
-        qs.sort(key=lambda c: (not re.search("question", s.get(r, c), re.I), -sum(map(files.asks, body[c])), -sum(map(len, body[c]))))
+        ids = [c for c, v in cs.items() if I.match(v)]
+        qs = [c for c, v in cs.items() if Q.search(v) and c not in ids and not files.asks(v) and not heading_picks(v)]
+        if not qs and not any(A.search(v) or C.search(v) for v in cs.values()):
+            continue
+        body = {c: [s.get(k, c) for k in range(low + 1, R + 1) if s.get(k, c)] for c in range(1, W + 1)}
+        room = [c for c, v in cs.items() if (A.search(v) or C.search(v)) and not SET.search(v)]
+        if not qs and room:  # the heading over the questions is a topic, or missing
+            left = [c for c in range(1, min(room)) if c not in ids]
+            asked = [c for c in left if sum(map(files.asks, body[c])) > (1 if len(room) > 1 else max(1, len(body[c]) / 2))]
+            wide = [c for c in left if c in cs and len(body[c]) > 1 and len(set(body[c])) > len(body[c]) / 2 and all(len(body[k]) < len(body[c]) / 5 for k in room if k != c)] if len(left) < 5 and not files.asks(" ".join(cs.values())) else []
+            qs = asked[-1:] or sorted(wide, key=lambda c: -sum(map(len, body[c])))[:1]
+        if not qs:
+            continue
+        qs.sort(key=lambda c: (not re.search("question", cs.get(c, ""), re.I), -sum(map(files.asks, body[c])), -sum(map(len, body[c]))))
         q = qs[0]
-        rest = [c for c in cs if c != q and c not in ids and (c not in qs[1:] or c > q and MORE.search(cs[c]) and (re.search(r"\b(implementation|optional|recommended|your|vendor|csp|supplier)\b", cs[c], re.I) or len(body[c]) < len(body[q]) / 3)) and not OTHER.search(cs[c])]
-        lists = [c for c in rest if any(s.options(k, c) for k in range(r + 1, R + 1))]
-        ch = lists or [c for c in rest if C.search(cs[c])]
+        rest = [c for c in cs if c != q and c not in ids and (c not in qs[1:] or c > q and MORE.search(cs[c]) and (re.search(r"\b(implementation|optional|recommended|your|vendor|csp|supplier)\b", cs[c], re.I) or len(body[c]) < len(body[q]) / 3)) and not (OTHER.search(cs[c]) and not re.search(r"\b(response|answer)\b", cs[c], re.I)) and not SET.search(cs[c])]
+        ours = [c for c in rest if not body[q] or sum((k, c) in s.formulas for k in range(low + 1, R + 1)) < .9 * len(body[q])]
+        rest = ours or rest  # a column the form works out itself is not ours
+        lists = [c for c in rest if any(s.options(k, c) or files.ticked(s.get(k, c)) for k in range(low + 1, R + 1))]
+        ch = lists or [c for c in rest if C.search(cs[c]) or heading_picks(cs[c]) and A.search(cs[c])]
         tx = [c for c in rest if (A.search(cs[c]) or MORE.search(cs[c])) and c not in ch[:1]]
         if not ch and len(tx) > 1 and MORE.search(cs[tx[1]]) and not MORE.search(cs[tx[0]]):
             ch, tx = tx[:1], tx[1:]
@@ -607,30 +632,116 @@ def layout(s, forced=None):
         if ch or tx:
             score = 2 * bool(tx) + bool(ch) + bool(ids)
             if not best or score > best[0]:
-                best = score, {"sure": True, "top": r, "q": q, "text": tx[0] if tx else None, "choice": ch[0] if ch else None, "id": ids[0] if ids else None, "mixed": bool(lists) and not C.search(cs[ch[0]]), "rows": [r + 1, R]}
-                first = next(k for k in range(1, r + 1) if s.get(k, (ch or tx)[0]) == cs[(ch or tx)[0]])
+                best = score, {"sure": True, "top": low, "q": q, "text": tx[0] if tx else None, "choice": ch[0] if ch else None, "id": ids[0] if ids else None, "mixed": bool(lists) and not C.search(cs[ch[0]]), "rows": [low + 1, R]}
+                first = next(k for k in range(start, r + 1) if s.get(k, (ch or tx)[0]) == raw.get((ch or tx)[0], ""))
                 while ids and first > 1 and s.get(first, q) and re.fullmatch(r"\S*\d\S*", s.get(first, ids[0])):
                     first -= 1
                 k = first
                 while ids and k > 1 and s.get(k - 1, q) and re.fullmatch(r"[A-Z]*[-.]?\d\S*", s.get(k - 1, ids[0])):
                     k -= 1
                 first = k - 1 if k < first else first
-                best[1].update(rows=[first + 1, R])  # the same heading further up: a block of questions with fewer columns
+                best[1].update(rows=[max(first, low if first == r else first) + 1, R])  # the same heading further up: a block of questions with fewer columns
     if best:
-        return best[1]
+        return best[1] if best[1]["rows"][0] <= R else None
+    if start > 1:
+        return None
+    p = pairs(s)
+    if p:
+        return p
     size = {c: [len(v) for (r, k), v in s.cells.items() if k == c and files.asks(v)] for c in range(1, W + 1)}
     q = max(size, key=lambda c: len(size[c]), default=None)
-    if not q or not size[q]:
+    if not q or not size[q] or hasattr(s, "own"):
         return None
     first = min(r for (r, c), v in s.cells.items() if c == q and files.asks(v))
     ch = next((c for c in range(q + 1, W + 4) if s.options(first, c)), None)
-    word = hasattr(s, "under")
-    tx = None if ch else next((c for c in range(q + 1, W + 2) if sum(bool(s.get(r, c)) for r in range(first, R + 1)) < (R - first + 1) / 3), None)
-    if word and (tx or 0) > W:
-        tx = None
-    if word and not tx and not ch and first < R:  # the answer goes in the box under the question
-        return {"q": q, "text": q, "choice": None, "id": None, "below": True, "rows": [first, R]}
+    n = lambda c: sum(bool(s.get(r, c)) for r in range(first, R + 1))
+    if n(q) > 5 * len(size[q]):  # one question mark in a column of other things
+        return None
+    tx = None if ch else next((c for c in range(q + 1, W + 2) if n(c) < (R - first + 1) / 3), None)
+    if tx and tx > W > q and not any(s.get(r, W) for r in range(1, first)):  # no heading over it: someone has answered there
+        tx = W
     return {"q": q, "text": tx, "choice": ch, "id": q - 1 if q > 1 and all(len(s.get(r, q - 1)) < 14 for r in range(first, R + 1)) and any(s.get(r, q - 1) for r in range(first, R + 1)) else None, "rows": [first, R]} if tx or ch else None
+
+
+def pairs(s, last=None):
+    """A form without columns: each label or question has its own box, beside it or under it.
+    {"pairs": [(row, number, heading, question, {"text": cell, "choice": cell})]} or None"""
+    own = getattr(s, "own", None)
+    R, W = s.size()
+    if own:
+        R, W = max(r for r, c in own), max(c for r, c in own)
+    R = min(R, last or R)
+    tag = lambda v: bool(v) and (bool(files.LEAD.fullmatch(v)) or bool(files.PLACEHOLDER.fullmatch(v)) and bool(re.search(r"\w", v)))  # "Response:"
+    here = lambda r, c: s.home(r, c) == (r, c) and (r <= R and (r, c) in own if own else c <= W + 1)
+    empty = lambda r, c: here(r, c) and not s.get(r, c).strip(" _.$\n") or here(r, c) and s.options(r, c) is not None and not files.LEAD.search(s.get(r, c)) or here(r, c) and bool(files.PLACEHOLDER.fullmatch(s.get(r, c))) and not files.LEAD.fullmatch(s.get(r, c)) and not re.fullmatch(r"\W*(response|answer|comments?)\W*", s.get(r, c), re.I)
+    wide = lambda r, c: next((m[3] for m in s.merged if m[0] == r and m[1] == c), c)
+    grid = R > 1 and W > 1 and (s.get(1, 1) or s.get(1, 3)) and s.get(1, 2) and not files.asks(s.get(1, 1)) and not files.asks(s.get(1, 2))
+    out, head, used = [], getattr(s, "near", "") or getattr(s, "under", ""), set()
+
+    def put(r, num, t, at, menu=True):
+        if at in used:
+            return
+        used.add(at)
+        r1, c1 = at
+        out.append((r, num, head, t, {"choice": at, **({"text": (r1, c1 + files.IN)} if at in s.inner else {})} if menu and s.options(r1, c1) is not None else {"text": at}))
+
+    cells = [k for k in sorted(s.cells) if k[0] <= R]
+    if own:
+        for r, c in cells:
+            t = s.get(r, c)
+            if tag(t) or (r, c) in used or files.SIGN.match(t) or not re.search(r"[^\W\d_]{2}", t):
+                continue
+            ask, e = files.asks(t), wide(r, c) + 1
+            num = s.get(r, c - 1) if c > 1 and re.fullmatch(r"\S*\d\S*", s.get(r, c - 1)) else ""
+            if ask and (r, c) in s.inner:
+                put(r, num, re.sub(r"\s+$", "", files.SLOT.fullmatch(t)[1].rpartition("\n")[0]) or t, (r, c + files.IN), False)
+            elif ask and s.options(r, c) is not None:  # the boxes are in the same cell
+                put(r, num, files.Word._stem(t) or t, (r, c))
+            elif not ask and re.match(r"\W*(reference|referee|client|customer|project|contact|site)\s*(no\.? ?|#)?\d+\W*$", t, re.I):
+                head = t
+            elif empty(r, e) and (ask or not grid and len(t.split()) < 16 and s.get(r, c)[-1] != "."):
+                if ask or not (r > 1 and re.match(r"\W*date\W*$", t, re.I) and files.SIGN.match(s.get(r - 1, c))):
+                    put(r, num, t, (r, e))
+            elif ask and empty(r + 1, c):
+                put(r, num, t, (r + 1, c))
+            elif ask and here(r + 1, c) and s.get(r + 1, c) and not s.get(r, e) and not files.asks(s.get(r + 1, c)) and not tag(s.get(r + 1, c)) and W < 4:
+                put(r, num, t, (r + 1, c))
+            elif ask and e == W and here(r, e) and s.get(r, e) and not files.asks(s.get(r, e)) and not grid:
+                put(r, num, t, (r, e))
+    else:
+        for r, c in cells:  # the answer on the row under the question
+            t = s.get(r, c)
+            if not files.asks(t) or tag(t):
+                continue
+            num = s.get(r, c - 1) if c > 1 and re.fullmatch(r"\S*\d\S*", s.get(r, c - 1)) else ""
+            k = next((k for k in range(1, W + 1) if s.get(r + 1, k)), None)
+            if k and tag(s.get(r + 1, k)) and s.home(r + 1, k) == s.home(r + 1, k + 1):
+                put(r, num, t, (r + 1, k))
+            elif k and tag(s.get(r + 1, k)):
+                put(r, num, t, (r + 1, wide(r + 1, k) + 1))
+            elif s.home(r + 1, c) == (r + 1, c) and wide(r + 1, c) > c and not files.asks(s.get(r + 1, c)) and not s.get(r, wide(r, c) + 1):
+                put(r, num, t, (r + 1, c))
+        asked = sum(map(files.asks, s.cells.values()))
+        if len(out) < 2 or len(out) < .6 * asked:
+            out, used = [], set()
+            if not last and asked > 2:
+                return None
+            run = []  # "Company name", "Address", "Website" one under the other
+            for r, c in cells + [(R + 9, 0)]:
+                t, e = s.get(r, c), wide(r, c) + 1
+                ok = c and len(t.split()) < 13 and not files.SIGN.match(t) and not tag(t) and empty(r, e) and (r, e) not in s.formulas and (FIELD.search(t) or t.endswith((":", "?")))
+                if run and (not ok or r - run[-1][0] > 2):
+                    if len(run) > (0 if last else 2) and (not last or all(x[2][-1] in ":?" for x in run)):
+                        for x in run:
+                            put(x[0], "", x[2], x[3])
+                    run = []
+                if ok:
+                    run.append((r, c, t, (r, e)))
+                elif t and sum(k[0] == r for k in s.cells) == 1:
+                    head = t
+    if not out:
+        return None
+    return {"pairs": out, "q": out[0][4].get("text", out[0][4].get("choice"))[1], "text": None, "choice": None, "id": None, "rows": [out[0][0], out[-1][0]]}
 
 
 def extras(s, m):
@@ -640,7 +751,7 @@ def extras(s, m):
     r, span = m["rows"][0] - 1, max(m["rows"][1] - m["rows"][0] + 1, 1)
     out = {}
     for c in range(m["q"] + 1, s.size()[1] + 1):
-        h = s.get(r, c)
+        h = s.get(r, c).replace("_", " ")
         menu = any(s.options(k, c) for k in range(r + 1, min(r + span, r + 20) + 1)) and not re.search(r"\b(internal|scor\w+|weight\w*|reviewer|analyst)\b", h, re.I)
         if h and c not in (m["text"], m["choice"], m["id"]) and (menu or not THEIRS.search(h)) and sum(bool(s.get(k, c)) for k in range(r + 1, r + span + 1)) < span / 10:
             out[letter(c)] = h
@@ -648,38 +759,55 @@ def extras(s, m):
 
 
 def rows(s, m):
-    """Every question in a sheet, with the heading it falls under."""
+    """Every question in a sheet: (row, number, heading it falls under, question, {"text": cell, "choice": cell})"""
+    if m.get("pairs"):
+        yield from m["pairs"]
+        return
+    for r, num, head, t in lines_of(s, m):
+        at = {k: (r, c) for k, c in places(s, m, r).items() if c}
+        if list(at) == ["choice"] and at["choice"] in s.inner and s.name != "Text":  # room for words under the boxes
+            at["text"] = r, at["choice"][1] + files.IN
+        yield r, num, head, t, at
+
+
+def lines_of(s, m):
     head = getattr(s, "under", "")
     if m.get("sure") and not Q.search(s.get(m["rows"][0] - 1, m["q"])):
         head = next((s.get(m["rows"][0] - 1, c) for c in range(1, m["q"] + 1) if s.get(m["rows"][0] - 1, c)), head)
     heads = getattr(s, "headings", None)
+    if m.get("forced") and s.name == "Text":  # someone pointed at it, so it is a question whether or not it reads like one
+        a, b = m["rows"]
+        for r in range(a, b + 1):
+            t = s.get(r, 1)
+            if r not in s.asked and t and (r in s.loose or b - a < 3 and r not in s.headings and not files.LEAD.match(t)):
+                s.take(r)
     fields = run = 0  # "Company name", "Address", "Website" one after the other are things to fill in, not headings
     for r in range(m["rows"][0], min(m["rows"][1], s.size()[0]) + 1):
         t = s.get(r, m["q"])
         num = s.get(r, m["id"]) if m.get("id") else ""
         if s.name == "Text":
+            if r in s.asked:
+                yield r, "", head, t
             if heads and r in heads:
                 head = t
-            elif t and files.asks(t):
-                yield r, "", head, t
             continue
-        if m.get("below"):
-            if files.asks(t) and r < s.size()[0] + 1 and not files.asks(s.get(r + 1, m["q"])):
-                yield r, "", head, t
-            continue
-        if m.get("sure") and any(c and s.get(r, c) and s.get(r, c) == s.get(m["rows"][0] - 1, c) for c in (m["text"], m["choice"])):
+        if m.get("sure") and any(c and s.get(r, c) and s.get(r, c) == s.get(k, c) for c in (m["text"], m["choice"]) for k in {m["rows"][0] - 1, top(s, m)}):
             head = next(s.get(r, c) for c in range(1, s.size()[1] + 1) if s.get(r, c))  # the headings, printed again
             continue
         full = [v for c in range(1, s.size()[1] + 1) for v in [s.get(r, c)] if v]
         if not t:
-            if len(full) == 1 and len(full[0]) < 120:
+            if len(full) == 1 and len(full[0]) < 120 and not any(c and s.get(r, c) for c in (m["text"], m["choice"])):
                 head = full[0]
             continue
         if any(c and s.home(r, c) == s.home(r, m["q"]) for c in (m["text"], m["choice"])):
             head = t  # one heading merged across the row
             continue
         filled = any(s.get(r, c) for c in (m["text"], m["choice"]) if c)
-        if not filled and not files.asks(t) and len(t.split()) <= 7 and (len(full) == 1 or m.get("id") and not re.search(r"\d", num)) and not (m.get("choice") and s.options(r, m["choice"]) and num):
+        spot = m.get("text") or m["choice"]
+        if hasattr(s, "own") and s.home(r, spot) not in s.own:
+            head = t  # a row without a box to answer in
+            continue
+        if not filled and not re.match("[•▪◦·‣*–-]\\s", t) and not (m.get("forced") and not m.get("id")) and not files.asks(t) and not re.search(r"\b(must|shall|should)\b", t) and len(t.split()) <= 7 and (len(full) == 1 or m.get("id") and not re.search(r"\d", num)) and not (m.get("choice") and s.options(r, m["choice"]) and num):
             if r > fields and m.get("sure") and not m.get("id"):
                 run = r
                 while run <= s.size()[0] and s.get(run, m["q"]) and not files.asks(s.get(run, m["q"])) and len(s.get(run, m["q"]).split()) <= 7 and sum(bool(s.get(run, c)) for c in range(1, s.size()[1] + 1)) == 1 and (not hasattr(s, "own") or (run, m.get("text") or m["choice"]) in s.own):
@@ -695,22 +823,32 @@ def rows(s, m):
 def headings(s, m, L):
     """Rows of the question column that were taken as headings, so that a missed question gets noticed."""
     got = {x[0] for x in L}
-    return [] if s.name == "Text" or m.get("below") else [t for r in range(m["rows"][0], min(m["rows"][1], s.size()[0]) + 1) for t in [s.get(r, m["q"])] if t and r not in got]
+    return [] if s.name == "Text" or m.get("pairs") else [t for r in range(m["rows"][0], min(m["rows"][1], s.size()[0]) + 1) for t in [s.get(r, m["q"])] if t and r not in got]
 
 
 def places(s, m, r):
     """Where the pick and the words go on this row. Some forms change columns from block to block."""
     text, choice = m.get("text"), m.get("choice")
+    if s.name == "Text":
+        return {"text": text, "choice": choice if s.options(r, 3) is not None or s.get(r, 3) else None}
+    if text and choice and s.home(r, text) == s.home(r, choice):
+        text = None
     if m.get("sure") and text and choice:
         k = m["top"]
         label, more = s.get(k, choice), s.get(k, text)
         up = next((j for j in range(r - 1, 0, -1) if s.get(j, choice) == label), None)
         if label and more and (up is None or not s.get(up, text)) and not s.get(r, text):
             text = None  # nothing here is headed as the place for words
-    menu = bool(choice) and s.options(*s.home(r, choice)) is not None
+    menu = bool(choice) and (s.options(*s.home(r, choice)) is not None or bool(files.ticked(s.get(r, choice))) or not text and bool(named_picks(s, m, choice)))
     if choice and not menu and (not text or m.get("mixed")):
         return {"text": choice}
     return {"text": text, "choice": choice}
+
+
+def named_picks(s, m, c):
+    """The choices that the heading of this column names, or the line under it."""
+    k = m.get("top") or m["rows"][0] - 1
+    return heading_picks(s.get(k, c)) or (heading_picks(s.get(k + 1, c)) if not s.get(k + 1, m["q"]) else [])
 
 
 def mapping(specs, book):
@@ -721,9 +859,9 @@ def mapping(specs, book):
         if not sh:
             raise Bad(f"no sheet called '{name}'. There is: {', '.join(x.name for x in book.sheets)}")
         if rest.strip() == "skip":
-            out[sh.name] = None
+            out[sh.name] = []
             continue
-        m = {"rows": [1, sh.size()[0]]}
+        m = {"rows": [1, sh.size()[0]], "forced": True}
         for kv in rest.split(","):
             k, _, v = kv.strip().partition("=")
             if k == "rows" and re.fullmatch(r"\d+-\d*", v):
@@ -735,7 +873,10 @@ def mapping(specs, book):
                 raise Bad(f"can't read '{kv}'. Use --map \"Sheet:q=B,choice=C,text=D,id=A,rows=5-80\" or \"Sheet:skip\"")
         if "q" not in m or not (m.get("text") or m.get("choice")):
             raise Bad("a map needs q and at least one of text or choice")
-        out[sh.name] = m
+        for k in out.get(sh.name, []):
+            if k["q"] == m["q"] and k["rows"][0] <= m["rows"][1] and m["rows"][0] <= k["rows"][1]:
+                raise Bad(f"two maps of {sh.name} cover the same rows. Give each its own, such as rows=1-13")
+        out.setdefault(sh.name, []).append(m)
     return out
 
 
@@ -744,34 +885,98 @@ def for_them(s):
 
 
 def survey(f, specs):
+    """[(sheet, layout, questions)]. A sheet with several blocks comes up once for each. Sheets without a map are read as usual."""
     forced = mapping(specs, f)
     out = []
     for s in f.sheets:
         if s.name in forced:
-            m = layout(s, forced[s.name]) if forced[s.name] else None
+            L = [layout(s, x) for x in forced[s.name]] or [None]
+            if s.name == "Text" and L[0]:  # a map of a line or two adds to what was read
+                few = [m for m in L if m["rows"][1] - m["rows"][0] < 3]
+                for m in few:
+                    list(rows(s, m))
+                L = [m for m in L if m not in few] or [layout(s) or L[0]]
         else:
-            m = None if s.hidden or for_them(s) or specs and any(v for v in forced.values()) else layout(s)
-        out.append((s, m, list(rows(s, m)) if m else []))
+            L = [None if s.hidden or for_them(s) else layout(s)]
+            m = L[0]
+            if m and m.get("sure"):
+                top = pairs(s, m["top"] - 1) if m["top"] > 2 and not hasattr(s, "own") else None
+                L = ([top] if top else []) + blocks(s, m)
+        out += [(s, m, list(rows(s, m)) if m else []) for m in L]
     if any(m and m.get("sure") for _, m, _ in out):  # a proper table of questions somewhere: a lone sentence elsewhere is an instruction
-        out = [(s, None, []) if m and s.name != "Text" and s.name not in forced and not m.get("sure") and len(q) < 3 and not m["choice"] else (s, m, q) for s, m, q in out]
+        out = [(s, None, []) if m and s.name != "Text" and s.name not in forced and not m.get("sure") and not m.get("pairs") and len(q) < 3 and not m["choice"] else (s, m, q) for s, m, q in out]
     return out
 
 
+def top(s, m):
+    """The row that names the question column. Headings can take two rows."""
+    return m["top"] if s.get(m["top"], m["q"]) or m["top"] < 2 else m["top"] - 1
+
+
+def blocks(s, m):
+    """A sheet can start again further down, with the same headings over other columns."""
+    k = top(s, m)
+    names = {s.get(k, c) for c in range(1, s.size()[1] + 1)} - {""}
+    for r in range(m["top"] + 2, s.size()[0]):
+        row = {s.get(r, c): c for c in range(1, s.size()[1] + 1) if s.get(r, c)}
+        if len(names & set(row)) > 1 and s.get(k, m["q"]) in row and row[s.get(k, m["q"])] != m["q"]:
+            x = layout(s, start=r)
+            if x and x["q"] != m["q"]:
+                return [dict(m, rows=[m["rows"][0], r - 1])] + blocks(s, x)
+    return [m]
+
+
 def says(m):
-    if m.get("below"):
-        return f"questions in {letter(m['q'])}, answers in the box under each"
+    if m.get("pairs"):
+        return "each with its own box beside or under it"
     return ", ".join(f"{n} in {letter(m[k])}" for k, n in (("id", "number"), ("q", "question"), ("choice", "pick"), ("text", "answer")) if m.get(k)) + f", rows {m['rows'][0]} to {m['rows'][1]}"
 
 
-def report(plan):
+def report(f, plan):
     for s, m, qs in plan:
         if m:
             also = extras(s, m)
             spare = [f'{letter(c)} "{short(s.get(m["rows"][0] - 1, c), 30)}"' for c in range(1, s.size()[1] + 1) if m["rows"][0] > 1 and s.get(m["rows"][0] - 1, c) and c not in (m["q"], m["text"], m["choice"], m["id"]) and letter(c) not in also]
             hs = headings(s, m, qs)
-            print(f"  {s.name}: {many(len(qs), 'question')} ({says(m)})" + ("".join(f'. Also ours to fill: {k} "{short(h, 40)}"' for k, h in also.items())) + (f". Not touched: {', '.join(spare)}" if spare and s.name != "Text" else "") + (f". Read as headings, not questions: {'; '.join(short(h, 40) for h in hs[:5])}{f' and {len(hs) - 5} more' if len(hs) > 5 else ''}" if hs else ""))
+            print(f"  {s.name}: {many(len(qs), 'question')} ({says(m)})" + ("".join(f'. Also ours to fill: {k} "{short(h, 40)}"' for k, h in also.items())) + (f". Not touched: {', '.join(spare)}" if spare and s.name != "Text" and not m.get("pairs") else "") + (f". Read as headings, not questions: {'; '.join(short(h, 40) for h in hs[:5])}{f' and {len(hs) - 5} more' if len(hs) > 5 else ''}" if hs else ""))
         elif s.cells:
             print(f"  {s.name}: no questions taken" + (" (hidden sheet)" if s.hidden else " (by its name, for the customer's own use)" if for_them(s) else ""))
+    taken = {(s.name, x[0]) for s, _, qs in plan for x in qs}
+    for s in f.sheets:
+        maps = [m for t, m, _ in plan if t is s and m and m.get("forced")]
+        L = [r for (r, c), v in sorted(s.cells.items()) for m in maps[:1] if c == m["q"] and files.asks(v) and (s.name, r) not in taken] if s.name != "Text" else []
+        if L:
+            print(f"  NOTE: {many(len(L), 'more row')} of {s.name} read like questions and are outside the map: {', '.join(map(str, L[:12]))}{' and more' if len(L) > 12 else ''}")
+        if getattr(s, "loose", None):
+            L = [r for r in s.loose if (s.name, r) not in taken]
+            print(f"  NOTE: the form marks where it wants answers with \"Response:\". {many(len(L), 'other sentence')} read like questions without such a place, and were left out: " + "; ".join(f"row {r} \"{short(s.get(r, 1), 40)}\"" for r in L[:6]) + (" and more" if len(L) > 6 else "") + ". To take one: --map \"Text:q=A,text=B,rows=" + f"{L[0] if L else 1}-{L[0] if L else 1}\"") if L else None
+    shall = [v for s in f.sheets if s.name == "Text" for (r, c), v in s.cells.items() if c == 1 and r not in s.asked and re.search(r"\b(system|solution|contractor|vendor|supplier|bidder|proposer|service|software|platform|portal)s? (shall|must|will)\b", v, re.I)]
+    if len(shall) > 2:
+        print(f"  NOTE: {len(shall)} paragraphs say what the system or the supplier shall do, without a place to answer, such as \"{short(shall[0], 70)}\". The rfp command lists them all")
+
+
+def unread(f, taken):
+    """Places in the customer's file that are still empty and that no question covers, so that nobody thinks the form is done."""
+    out = []
+    for s in f.sheets:
+        if s.name == "Text":
+            slots = {s.slots[r][1] for r in s.asked if (s.name, r, 2) in taken or (s.name, r, 3) in taken}
+            slots |= {i - 1 for r in s.asked if (s.name, r, 3) in taken for i in s.boxes.get(r, {}).values()}
+            for i, (_, t, h) in enumerate(f.paras):
+                if i in slots or i + 1 in s.asked and (s.name, i + 1, 2) in taken:
+                    continue
+                if re.search(r"_{3,}", t) and re.search(r"\w", t.replace("_", "")) or files.LEAD.fullmatch(t):
+                    out.append(f"\"{short(re.sub('_{3,}', '____', t), 60)}\"")
+        elif hasattr(s, "own"):
+            free = sorted((r, c) for r, c in s.own if not s.get(r, c).strip(" _$.\n") and s.home(r, c) == (r, c) and not {(s.name, r, c), (s.name, r, c + files.IN)} & taken)
+            free = [(r, c) for r, c in free if not OTHER.search(s.get(1, c)) and not I.match(s.get(1, c)) and not (s.name, r, next((a for x, y, a, cols, _ in s.marks if x <= r <= y and c in cols.values()), 0)) in taken and not any(r == x - 1 and c in cols.values() for x, _, _, cols, _ in s.marks)]
+            free = [(r, c) for r, c in free if any(s.get(r, k) for k in range(1, c)) or s.get(1, c) or r > 1 and s.get(r - 1, c)]
+            if free:
+                under = [short(s.get(1, c), 30) for c in dict.fromkeys(c for _, c in free) if s.get(1, c) and (1, c) not in free]
+                by = [short(s.get(r, 1), 30) for r in dict.fromkeys(r for r, _ in free) if s.get(r, 1)]
+                near = getattr(s, "near", "") or getattr(s, "under", "")
+                out.append(f"{s.name}{f' ({short(near, 40)})' if near else ''}: {many(len(free), 'empty cell')} " + (f"under {', '.join(under[:4])}" if under else f"beside {', '.join(by[:4])}" if by else ""))
+    return out
 
 
 # --- commands: the library ---
@@ -821,6 +1026,22 @@ def add_item(b, q, a, pick, source, on, **more):
     return "new", i, None
 
 
+def said(s, at):
+    """(where an answer goes, what is there already). Room after "Response:" in a cell is a place of its own."""
+    r, c = at
+    if s.name == "Text":
+        return at, s.get(r, c)
+    r, c = s.home(r, c) if c <= files.IN else at
+    if c > files.IN or (r, c) in s.inner:
+        c = c if c > files.IN else c + files.IN
+        have = s.inner[r, c - files.IN]
+        return (r, c), "" if files.PLACEHOLDER.fullmatch(have) else have
+    have = s.get(r, c)
+    if files.TICKED.search(have) or files.BOXED.search(have):
+        return (r, c), files.ticked(have)
+    return (r, c), "" if files.PLACEHOLDER.fullmatch(have) else have
+
+
 POINTS = re.compile(r"\W*(?:(?:same as|see|refer to|as per|as in|please see|same as in)\s+(?:question |answer |item |#)?([A-Z&]{0,6}[-.]?\d[\w.\-]*?)|(?:same )?as above|see above|ditto)\W*", re.I)
 
 
@@ -839,21 +1060,18 @@ def learn(o):
     if on > str(today()):
         raise Bad("that date is in the future. Give the day it was sent")
     plan = survey(f, o.map)
-    report(plan)
+    report(f, plan)
     got, blank = [], 0
     for s, m, qs in plan:
-        for r, num, head, q in qs:
-            at = places(s, m, r)
-            a = s.get(r + bool(m.get("below")), at["text"]) if at["text"] else ""
-            pick = s.get(r, at["choice"]) if at.get("choice") else ""
-            if files.PLACEHOLDER.fullmatch(a):
-                a = ""
+        for r, num, head, q, at in qs:
+            a, pick = (said(s, at[k])[1] if k in at else "" for k in ("text", "choice"))
+            menu = "choice" in at and s.options(*s.home(*at["choice"])) is not None
             if not a and not pick:
                 blank += 1
                 continue
-            if len(pick.split()) > 6 or not lean(pick) and s.options(r, m["choice"] or 0) is None and len(pick) > 12:  # words, not a pick
+            if len(pick.split()) > 6 or not lean(pick) and not menu and len(pick) > 12:  # words, not a pick
                 a, pick = "\n".join(x for x in (pick, a) if x), ""
-            elif pick and not a and not lean(pick) and s.options(r, m["choice"] or 0) is None:
+            elif pick and not a and not lean(pick) and not menu:
                 a, pick = pick, ""
             got.append((q, a or pick, pick, head, num))
     by_id, loose = {}, []
@@ -1287,6 +1505,23 @@ def job(b, name):
     return d, load(os.path.join(d, "job.json"))
 
 
+def stood(qs):
+    """What was found in the answer cells, so that the form's own text isn't taken for an answer."""
+    L = [q for q in qs if q.get("state") == "theirs" and not q.get("locked")]
+    if L:
+        print("What stood there already. If any of this is the form's own text and not an answer, use --over:")
+        for q in L[:5]:
+            print(f"  #{q['n']} {short(q['q'], 50)}: \"{short(q['had'], 60)}\"")
+        if len(L) > 5:
+            print(f"  and {len(L) - 5} more")
+
+
+def not_read(f, qs):
+    left = unread(f, {(q["sheet"], *q[k]) for q in qs for k in ("choice", "text") if q.get(k)}) if f else []
+    if left:
+        print(f"NOT READ, and still empty in their file: {'; '.join(left[:12])}{f' and {len(left) - 12} more' if len(left) > 12 else ''}. Fill these in by hand, or take them with --map")
+
+
 def open_job(o):
     b = Book(o.dir)
     f = files.read(o.file)
@@ -1304,40 +1539,50 @@ def open_job(o):
     else:
         plan = survey(f, o.map)
         print("Found:")
-        report(plan)
+        report(f, plan)
         qs = []
         for s, m, L in plan:
-            for r, num, head, q in L:
+            for r, num, head, q, at in L:
                 x = {"id": num, "section": head or (s.name if len(f.sheets) > 1 and f.kind == "excel" else ""), "q": q, "sheet": s.name, "row": r, "options": None, "limit": limit(q)}
                 taken = 0
                 for k, h in extras(s, m).items():
                     if (r, files.col(k)) not in s.formulas and not s.get(r, files.col(k)) and s.home(r, files.col(k)) == (r, files.col(k)):
                         x.setdefault("more", {})[k] = {"head": h, "options": s.options(r, files.col(k))}
-                at = places(s, m, r)
-                if s.name == "Text" and s.options(r, 3) is None:
-                    at = {"text": m["text"]}
+                shut = [k for k in at if s.home(*at[k]) in s.formulas]
                 for k in ("choice", "text"):
-                    if at.get(k):
-                        _, c = s.home(r, at[k])
-                        x[k] = [r + 1, c] if m.get("below") else [s.home(r, c)[0], c]
-                        have = s.get(*x[k])
-                        if have and not files.PLACEHOLDER.fullmatch(have) and not re.search("[☐□]", have):
-                            taken += 1
-                            x["had"] = have
-                        if re.search("[☐□]", have) and s.options(*x[k]) is None:
-                            x["boxes"] = have
-                        if tuple(x[k]) in s.formulas:
-                            x["locked"] = "the answer cell holds a formula"
-                        op = s.options(*x[k])
-                        if op is not None and k == "choice":
-                            x["options"] = op
-                        elif k == "choice" and m.get("top"):
-                            x["hint"] = heading_picks(s.get(m["top"], at[k]))
+                    if k not in at or k in shut and len(shut) < len(at):  # a formula fills one of them in: the other is still ours
+                        continue
+                    if k == "choice":  # there, only the boxes count
+                        spot = s.home(*at[k]) if s.name != "Text" else at[k]
+                        have = s.get(*spot)
+                        have = files.ticked(have) if files.TICKED.search(have) or files.BOXED.search(have) else "" if files.PLACEHOLDER.fullmatch(have) else have
+                    else:
+                        spot, have = said(s, at[k])
+                    x[k] = list(spot)
+                    if have:
+                        taken += 1
+                        x["had"] = have
+                    full = s.get(*spot)
+                    if s.name != "Text" and files.BOXED.search(full) and not s.options(*spot) and not have:
+                        x["boxes"] = full
+                    if k in shut:
+                        x["locked"] = "the answer cell holds a formula"
+                    x["limit"] = x["limit"] or limit(full if spot[1] <= files.IN else s.get(spot[0], spot[1] - files.IN)) or (limit(s.get(spot[0], spot[1] - 1)) if m.get("pairs") else None)
+                    op = s.options(*spot)
+                    if op is not None and k == "choice":
+                        x["options"] = op
+                    elif k == "choice":
+                        x["hint"] = named_picks(s, m, spot[1]) or heading_picks(full)
                 if x.get("locked"):
                     x.update(state="theirs", had=x.get("had") or "a formula fills this in")
                 if (taken or x.get("locked")) and not (o.over and not x.get("locked")):
                     x["state"] = "theirs"
                 qs.append(x)
+        same_ = collections.Counter((q["section"], q["q"]) for q in qs)
+        many_ = {k for k, n in same_.items() if n > 1 and len({q["sheet"] for q in qs if (q["section"], q["q"]) == k}) > 1}
+        for q in qs:  # "Contact name" in each of three tables
+            if (q["section"], q["q"]) in many_:
+                q["section"] = f"{q['section']}, {q['sheet']}".strip(", ")
         if f.kind == "word":
             qs.sort(key=lambda x: f.place(*(["Text", x["row"], 1] if x["sheet"] == "Text" else [x["sheet"], *x[next(k for k in ("text", "choice") if k in x)]])))
         if not qs:
@@ -1360,6 +1605,8 @@ def open_job(o):
             print(f"  {q['id'] or '-'} [{short(q['section'], 30)}] {short(q['q'], 150)}" + (f"  pick: {' / '.join(q['options'])}" if q.get("options") else ""))
         if len(qs) > o.n:
             print(f"  and {len(qs) - o.n} more. See them all with --n {len(qs)}")
+        stood([dict(q, n=n) for n, q in enumerate(qs, 1)])
+        not_read(f, qs)
         print("Nothing opened yet")
         return
     name = slug(o.name or bid.waiting(b, o.customer) or f"{real(o.customer)} {today():%Y-%m}")
@@ -1373,11 +1620,12 @@ def open_job(o):
     if f:
         shutil.copyfile(o.file, os.path.join(d, J["file"]))
     for n, q in enumerate(qs, 1):
-        J["questions"].append({**{k: v for k, v in q.items() if v or k == "q"}, "n": n, "state": q.get("state", "open")})
+        J["questions"].append({**{k: v for k, v in q.items() if v or k == "q" or k == "options" and v == []}, "n": n, "state": q.get("state", "open")})
     save(os.path.join(d, "job.json"), J)
     bid.line(d, J)
     had = sum(q["state"] == "theirs" for q in J["questions"])
     print(f"Opened {name}: {many(len(qs), 'question')}" + (f", {had} already filled in by them and left alone (--over to answer those too)" if had else ""))
+    stood(J["questions"])
     lim = sum(bool(q.get("limit")) for q in J["questions"])
     blind = [q["n"] for q in J["questions"] if q.get("options") == []]
     if lim:
@@ -1385,7 +1633,8 @@ def open_job(o):
     if any(q.get("boxes") for q in J["questions"]):
         print(f"NOTE: {sum(bool(q.get('boxes')) for q in J['questions'])} have boxes to tick inside the answer. Write the whole cell again, with ☒ in place of the right ☐")
     if blind:
-        print(f"NOTE: the dropdown on {len(blind)} can't be read. Ask what the choices are")
+        print(f"NOTE: the choices of {many(len(blind), 'dropdown')} can't be read from the file: {', '.join('#' + str(n) for n in blind[:12])}{' and more' if len(blind) > 12 else ''}. A pick there is not checked, so ask the user what the dropdown offers in Excel")
+    not_read(f, J["questions"])
     if any(q.get("locked") for q in J["questions"]):
         print(f"{sum(bool(q.get('locked')) for q in J['questions'])} are filled in by the form's own formulas and were left alone")
 
@@ -1576,8 +1825,16 @@ def fill(o):
                 q.update(state="skip", why=str(d["skip"]))
             done += 1
             continue
-        mine = []
+        mine, p = [], str(d.get("pick") or "").strip()
+        if p and q.get("hint") and not q.get("options"):  # the heading names the picks
+            hit = [v for v in q["hint"] if v.lower() == p.lower()] or [v for v in q["hint"] if lean(v) and lean(v) == lean(p) and MILD >= {v.lower(), p.lower()}]
+            if len(hit) != 1:
+                mine.append(f"{q['n']}: pick has to be one of: {' / '.join(q['hint'])}")
+            d = dict(d, pick=hit[0] if hit else p)
         r = check(b, J, q, d, mine)
+        if r and p and q.get("options") == []:
+            r["flags"].append(f"the choices of this dropdown can't be read, so see in the file that it offers \"{short(p, 40)}\"")
+            r["state"] = "check"
         if mine:
             if not o.same:
                 bad += mine
@@ -1619,7 +1876,7 @@ def next_(o):
         if q.get("options"):
             print(f"  pick one: {' / '.join(q['options'])}" + (", or leave the pick out: this isn't a yes or no question" if no_pick(q) else "" if q.get("text") else ", no room for text"))
         elif q.get("choice"):
-            print("  needs a pick" + (f": {' / '.join(q['hint'])}" if q.get("hint") else "") + (", or leave it out: this isn't a yes or no question" if no_pick(q) else ""))
+            print("  needs a pick" + (". Its dropdown can't be read, so ask what it offers" if q.get("options") == [] else "") + (f": {' / '.join(q['hint'])}" if q.get("hint") else "") + (", or leave it out: this isn't a yes or no question" if no_pick(q) else ""))
         for k, m in (q.get("more") or {}).items():
             print(f"  also {k} \"{short(m['head'], 60)}\"" + (f": {' / '.join(m['options'])}" if m["options"] else ""))
         if q.get("limit"):
@@ -1952,6 +2209,9 @@ def export(o):
         J["sent"] = str(today())
         save(os.path.join(path, "job.json"), J)
     print(f"Wrote {out}\n{many(len(L), 'answer')} in it" + (", read back and matching. Everything else in their file is as it was" if J["kind"] != "list" else ""))
+    still = unread(f, {(q["sheet"], *q[k]) for q in J["questions"] for k in ("choice", "text") if q.get(k)}) if J["kind"] != "list" else []
+    if still:
+        print(f"STILL EMPTY, and not among the questions: {'; '.join(still[:12])}{f' and {len(still) - 12} more' if len(still) > 12 else ''}. Tell the user, who has to see to these before it goes out")
     if o.draft and any(q["state"] != "approved" for q in L):
         print(f"DRAFT: {sum(q['state'] != 'approved' for q in L)} not approved by anyone. Don't send this one")
     bare = [f"#{q['n']}" for q in L if q.get("choice") and q.get("text") and not q.get("pick")]
@@ -1972,11 +2232,14 @@ def verify(old, new, put_in):
         t = next((x for x in old.sheets if x.name == "Text"), None)
         for (s, r, c), v in put_in.items():
             if s == "Text" and c == 3:
-                was = old.paras[t.boxes[r] - 1][1]
+                was = old.paras[t.boxes[r][v] - 1][1]
                 want[was] -= was in want
                 want[files.tick(was, v) if v in files.labels(was) else v] += 1
             elif s == "Text":
-                want[" ".join(files.clean(v).split())] += 1
+                how, i = t.slots[r]
+                was, v = old.paras[i][1], files.clean(v)
+                want[was] -= how == "in" and was in want
+                want[re.sub(r"[\s_]+$", "", was) + " " + v if how == "in" else v] += 1
         have = collections.Counter(" ".join(t.split()) for _, t, _ in new.paras if t)
         want = collections.Counter(" ".join(k.split()) for k in want.elements())
         wrong += [short(k, 40) for k in (want - have)]
@@ -1987,7 +2250,9 @@ def verify(old, new, put_in):
         if not t:
             return [s.name]
         want = dict(s.cells)
-        want.update({(r, c): files.tick(s.get(r, c), v) if v in files.labels(s.get(r, c)) else v for (n, r, c), v in put_in.items() if n == s.name})
+        one = {(r, c): files.clean(v) for (n, r, c), v in put_in.items() if n == s.name}
+        want.update({k: v for k, v in one.items() if files.marked(s, *k, v)})
+        want.update(s.becomes({k: v for k, v in one.items() if not files.marked(s, *k, v)}))
         for k in set(want) | set(t.cells):
             if k in s.formulas:
                 if k not in t.formulas:

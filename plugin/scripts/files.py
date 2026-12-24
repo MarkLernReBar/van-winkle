@@ -132,6 +132,8 @@ class Sheet:
         self.unworked = {}  # formulas saved without their result
         self._size = 0, 0, 0
         self.marks = []
+        self.wing = set()  # cells in the Wingdings font, where an X would show as something else
+        self.inner = {}  # cells that end in "Response:", and what stands after it. That place is column c + IN
 
     def get(self, r, c):
         return self.cells.get((r, c), "")
@@ -153,9 +155,22 @@ class Sheet:
             self._size = len(self.cells), max((r for r, c in self.cells), default=0), max((c for r, c in self.cells), default=0)
         return self._size[1:]
 
+    def becomes(self, puts):
+        """The text of each cell once the answers are in: {(row, column): text}"""
+        out = {}
+        for (r, c), v in sorted(puts.items()):
+            k = r, c - IN if c > IN else c
+            old = out.get(k, self.get(*k))
+            out[k] = into(old, v) if c > IN else tick(old, v) if v in choices(old) else v
+        return out
 
+
+IN = 1000
 MARK = re.compile(r"[xX✓✔√☒☑■●•*1]|yes|y|true", re.I)
-LABEL = re.compile(r"yes|no|n/?a|not applicable|partial(ly)?|partly|don.?t know|unknown|planned|(fully |partially |non[- ]?|not )?compl(y|ies|iant)|does not comply|(fully |partially |not )?met|exceeds?", re.I)
+_MEET = r"(compl(y|ies|iant)|meets?|met|support(ed)?|available|accept(ed)?|included|applicable|implemented)"
+CHOICE = re.compile(rf"yes|no|y|n|n\.?/?a\.?|in[- ]?part|partial(ly)?|partly|full(y)?|none|not at all|don.?t know|unknown|planned( ?\(.*\))?|in progress|roadmap|(fully?|partial(ly)?|partly|non[- ]?|not|does not|do not|cannot) ?{_MEET}|{_MEET}|complete|exceeds?|reject(ed)?|agree|disagree|unsupported|unavailable|standard|custom(i[sz](ed|ation))?|configur(ed|able|ation)|out[- ]of[- ]the[- ]box|third[- ]party|compensating control|[fpc]c?|nc|oui|non|partiel(lement)?|ja|nein|teilweise|s[ií]|sim|não", re.I)
+AGAINST = re.compile(r"no\b|n$|n\.?/?a|non|not\b|none|nc$|does not|cannot|reject|un(avail|supp)|disagree|nein|não|0$", re.I)
+TALK = re.compile(r"comment|remark|note|detail|evidence|date|weight|score|\bid\b|name|owner|answer|response|question", re.I)
 
 
 def marks(s):
@@ -165,30 +180,46 @@ def marks(s):
     R, W = s.size()
     rows = {}
     for (r, c), v in s.cells.items():
-        if len(v) < 24 and LABEL.fullmatch(v.strip(" :?.")):
-            rows.setdefault(r, []).append(c)
+        rows.setdefault(r, {})[c] = v
     heads = []
-    runs_ = []  # the labels that stand next to each other: "No." over the numbers is not one of them
-    for r, cs in sorted(rows.items()):
-        run = []
-        for c in sorted(cs):
-            if run and any(s.get(r, k) for k in range(run[-1] + 1, c)):
-                runs_.append((r, run))
-                run = []
-            run.append(c)
-        runs_.append((r, run))
-    for r, cs in runs_:
-        names = [s.get(r, c).strip(" :?.") for c in cs]
-        low = [n.lower() for n in names]
-        if len(cs) < 2 or len(set(low)) < len(low) or cs[-1] - cs[0] > 2 * len(cs):
+    for r, row in sorted(rows.items()):
+        name = {c: " ".join(v.split()).strip(" :?.") for c, v in row.items()}
+        hit = {c for c in row if len(row[c]) < 28 and CHOICE.fullmatch(name[c]) and row[c].strip().lower() != "no."}
+        for c in sorted(row):  # ratings: 0 1 2 3 4 5
+            n = 0
+            while re.fullmatch(r"\d", name.get(c + n, "")) and int(name[c + n]) == int(name[c]) + n:
+                n += 1
+            if n > 2 and not name.get(c - 1, "").isdigit():
+                hit |= set(range(c, c + n))
+        if len(hit) < 2:
             continue
-        if not (low[0][0] in "yfcme" and any(re.match("no|does not", n) for n in low)) or any(asks(s.get(r, c)) for c in range(1, cs[0])):
-            continue
-        heads.append((r, cs, names))
+        runs_ = [[]]
+        for c in sorted(row):
+            if c < min(hit) or c > max(hit):
+                continue
+            if c in hit or len(row[c]) < 24 and not TALK.search(row[c]) and not runs_[-1] == []:
+                runs_[-1].append(c)
+            else:
+                runs_.append([])
+        for cs in runs_:
+            while cs and cs[-1] not in hit:
+                cs.pop()
+            low = [name[c].lower() for c in cs]
+            if not 2 <= len(cs) <= 8 or len(set(low)) < len(low) or cs[-1] - cs[0] > 2 * len(cs) or not any(map(AGAINST.match, low)) and not low[0].isdigit():
+                continue
+            if any(asks(v) or len(v) > 90 or v.endswith(".") and len(v) > 9 for c, v in row.items() if c < cs[0]):
+                continue
+            heads.append((r, cs, [name[c] for c in cs]))
     for k, (r, cs, names) in enumerate(heads):
-        end = heads[k + 1][0] - 1 if k + 1 < len(heads) else R
+        end = next((h[0] - 1 for h in heads[k + 1:] if h[0] > r), R)
+        fine = lambda v: not v or len(v) < 6 and (MARK.fullmatch(v) or v in BOX)
+        odd = next((i for i in range(r + 1, end + 1) if not all(fine(s.get(i, c)) for c in cs)), None)
+        if odd and end < R and odd >= end - 1:  # the headings of the next block, above its row of choices
+            end = odd - 1
+        elif odd:
+            continue
         body = [s.get(i, c) for i in range(r + 1, end + 1) for c in cs]
-        if end - r < 1 or not all(not v or len(v) < 6 and (MARK.fullmatch(v) or v in BOX) for v in body):
+        if end - r < 1:
             continue
         used = [v for v in body if v and v not in BOX and v not in "☒☑"]
         s.marks.append((r + 1, end, cs[0], dict(zip(names, cs)), max(set(used), key=used.count) if used else "X"))
@@ -202,6 +233,17 @@ def marks(s):
             s.cells.pop((r, c), None)
         s.cells[r, cs[0]] = " / ".join(names)
         s.lists.insert(0, ((r + 1, cs[0], end, cs[0]), names))
+
+
+def settle(s):
+    """Boxes to tick inside one cell, and cells with room after "Response:"."""
+    for (r, c), v in s.cells.items():
+        o = choices(v)
+        if o and s.options(r, c) is None:
+            s.lists.append(((r, c, r, c), o))
+        m = SLOT.fullmatch(v)
+        if m:
+            s.inner[r, c] = m[2].strip(" \t\n_")
 
 
 def marked(s, r, c, v):
@@ -292,6 +334,7 @@ class Excel(Office):
         for sh in self.sheets:
             self._lists(sh, names)
             marks(sh)
+            settle(sh)
         self.trees = {}
 
     @staticmethod
@@ -300,13 +343,17 @@ class Excel(Office):
         return re.sub("_x([0-9A-Fa-f]{4})_", lambda m: clean(chr(int(m[1], 16))) if not 0xd800 <= int(m[1], 16) < 0xe000 else "", s) if "_x" in s else s
 
     def _formats(self, path):
-        self.fmt = []
+        self.fmt, self.wing = [], set()
         if path not in self.names:
             return
         t = tree(self.part(path))
         own = {n.at.get("numFmtId"): n.at.get("formatCode", "") for n in t.all("numFmt")}
+        fonts = [next((k.at.get("val", "") for k in x.all("name", "rFont")), "") for g in t.all("fonts") for x in g.kids]
         for g in t.all("cellXfs"):
             for x in g.kids:
+                n = x.at.get("fontId", "0")
+                if n.isdigit() and int(n) < len(fonts) and "ingdings" in fonts[int(n)]:
+                    self.wing.add(len(self.fmt))
                 i = x.at.get("numFmtId", "0")
                 code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", own.get(i, ""))
                 self.fmt.append("date" if i.isdigit() and 14 <= int(i) <= 17 or i == "22" or re.search(r"[yd]", code, re.I) else "percent" if i in ("9", "10") or "%" in code else "")
@@ -346,6 +393,11 @@ class Excel(Office):
                     continue
                 c = ref(x.at["r"])[1] if "r" in x.at else c + 1
                 v = self._value(x).strip()
+                if x.at.get("s", "0").isdigit() and int(x.at.get("s", 0)) in self.wing:
+                    sh.wing.add((r, c))
+                    v = "☐" if v and v in "o¨qr£" else "☒" if v and v in "þýxüûTRSV" else v
+                elif v == "¨":  # an empty box in a font that was lost
+                    v = "☐"
                 if v:
                     sh.cells[r, c] = v
                 if x.kid("f") is not None:
@@ -408,8 +460,15 @@ class Excel(Office):
     def _options(self, f, names, sh):
         """The choices in a dropdown, or [] when they can't be worked out."""
         if f.startswith('"'):
-            return [x.strip() for x in f.strip('"').split(",") if x.strip()]
-        f = names.get(f.lower(), f)
+            return real([x.strip() for x in f.strip('"').split(",") if x.strip()])
+        f = names.get(f.lower(), f).strip()
+        sheet = r"((?:'(?:[^']|'')+'|[^'!(),]+)!)?"
+        m = re.fullmatch(rf"OFFSET\(\s*{sheet}(\$?[A-Z]{{1,3}})(\$?\d+)\s*,\s*0?\s*,\s*0?\s*,\s*COUNTA\([^()]*\)\s*(?:-\s*\d+\s*)?(?:,\s*1?\s*)?\)", f, re.I)
+        if m:  # as many as are filled in, from here down
+            f = f"{m[1] or ''}{m[2]}{m[3]}:{m[2]}1048576"
+        m = re.fullmatch(rf"{sheet}\$?([A-Z]{{1,3}}):\$?([A-Z]{{1,3}})", f, re.I)
+        if m:
+            f = f"{m[1] or ''}{m[2]}1:{m[3]}1048576"
         m = re.fullmatch(r"(?:'((?:[^']|'')+)'|([^'!()]+))?!?(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?)", f)
         if not m:
             return []
@@ -418,17 +477,23 @@ class Excel(Office):
         if not s:
             return []
         r1, c1, r2, c2 = area(m[3])
-        return [v for (r, c), v in sorted(s.cells.items()) if r1 <= r <= r2 and c1 <= c <= c2]
+        return real([v for (r, c), v in sorted(s.cells.items()) if r1 <= r <= r2 and c1 <= c <= c2])
 
     def write(self, answers):
         """answers: {(sheet, row, column): text}. Returns the new file."""
         changed = {}
         by = {}
-        for (s, r, c), v in answers.items():
-            sh, v = next(x for x in self.sheets if x.name == s), clean(v)[:32767]
-            for k, w in (marked(sh, r, c, v) or {c: v}).items():
-                if w or (r, k) in sh.raw:
-                    by.setdefault(s, {}).setdefault(r, {})[k] = w
+        for s in {k[0] for k in answers}:
+            sh, plain_ = next(x for x in self.sheets if x.name == s), {}
+            for (_, r, c), v in ((k, clean(v)) for k, v in answers.items() if k[0] == s):
+                m = marked(sh, r, c, v)
+                if not m:
+                    plain_[r, c] = v
+                for k, w in (m or {}).items():
+                    if w or (r, k) in sh.raw:
+                        by.setdefault(s, {}).setdefault(r, {})[k] = "þ" if w and (r, k) in sh.wing else w
+            for (r, c), v in sh.becomes(plain_).items():
+                by.setdefault(s, {}).setdefault(r, {})[c] = v[:32767]
         for s, rows in by.items():
             sh = next(x for x in self.sheets if x.name == s)
             data = self.part(self.paths[s])
@@ -510,32 +575,74 @@ def merge(edits):
     return [(a, b, "".join(x)) for (a, b), x in out.items()]
 
 
-PLACEHOLDER = re.compile(r"\W*(choose an item|select( one| an option)?|(click|tap)( or tap)?( here)? to (enter|add)( text| response)?.*|(enter|insert|add|type|your|vendor|supplier|bidder|proposer|respondent)('s)?( your)?( text| response| answer)?( here| goes here)?|response|answer|tbd|text here)?\W*", re.I)
-ASKS = re.compile(r"^\W*(\(?[0-9A-Za-z]{1,4}([.)]\w{0,3})*[.)]?\s+)?(if (yes|no|so|not|applicable|any)\b[^,.]{0,60}, ?)?(please|describe|explain|provide|list|detail|confirm|state|outline|identify|indicate|specify|attach|demonstrate|summari[sz]e|give|tell us)\b", re.I)
+WHO = r"(?:vendor|supplier|bidder|proposer|respondent|offeror|contractor|tenderer|applicant|company)"
+_ROOM = r"(?:max\w*|up to|no more than|not more than|not to exceed|limit(?:ed)?|within)\W{0,3}(?:to |of )?\d[\d,.]*\W{0,3}(?:words?|char\w*|pages?)(?:\W{0,3}(?:max\w*|or (?:less|fewer)))?|\d[\d,]*\W{0,3}(?:words?|char\w*)\W{0,3}(?:max\w*|limit|or (?:less|fewer))"
+PLACEHOLDER = re.compile(rf"[\W_]*((please )?(choose|select|pick)([\s-]+(one|an?|your|the|from|appropriate|option|answer|response|item|value|list|drop|down|dropdown|below|here|of|following))*|(click|tap)( or tap)?( here)? to (enter|add|select|choose)( text| response)?.{{0,60}}|(please )?(enter|insert|add|type|your|{WHO})('s|’s)?( (your|the|an?))?( text| response| answer| comments?| details)?( here| goes here)?|{WHO}s? (to|must|should|please) (complete|respond|fill|answer|provide|enter|insert)\b.{{0,40}}|to be (completed|filled in) by .{{0,40}}|response|answer|tbd|text here|complete here|yes ?/ ?no( ?/ ?(n/?a|not applicable|partial(ly)?))*|y ?/ ?n( ?/ ?n/?a)?|((answer|response|length)\W{{1,3}})?({_ROOM}))?[\W_]*", re.I)
+ASKS = re.compile(r"^\W*(\(?[0-9A-Za-z]{1,4}([.)]\w{0,3})*[.)]?\s+)?(if (yes|no|so|not|applicable|any)\b[^,.]{0,60}, ?)?(please|describe|explain|provide|list|detail|confirm|state|outline|identify|indicate|specify|attach|demonstrate|summari[sz]e|give|tell us|name (the|your|any|each|all|one|two|three)|discuss|elaborate|define|how (many|much|often|long|quickly|do|does|are|is|will|would|can)|what (is|are|do|does|was|were|will|would)|who (is|are|will)|where (is|are|do|does|will)|when (is|was|will|did))\b", re.I)
+_LEAD = rf"(?:{WHO}(?:'s|’s)?\s+)?(?:response|answer|reply|comments?|explanation|details)(?: ?\([^()\n]{{0,60}}\))?[ \t]*:"
+LEAD = re.compile(rf"\s*{_LEAD}[ \t_]*", re.I)  # "Response:", with the room to answer after it
+SLOT = re.compile(rf"((?:.*\n)?\s*{_LEAD})(?!.*\n\s*{_LEAD})(.*)", re.I | re.S)
+SIGN = re.compile(r"\W*((authori[sz]ed |bidder.?s? |vendor.?s? )?(signature|signatory|signed|sign here)|notary|witness|subscribed and sworn|printed name|print name)\b", re.I)
 
-
-BOX = "☐□"
+BOX = "☐□❏❑❒\uf0a8\uf06f\uf071\uf072"
+BOXED = re.compile(rf"[{BOX}]|\[[ _]{{0,3}}\]|\( {{1,3}}\)")
+TICKED = re.compile(r"[☒☑\uf0fe\uf0fd\uf078\uf0fc]|\[[xX✓✔]\]|\([xX]\)")
 
 
 def labels(text):
-    """What stands next to each box to tick: "☐ Yes ☐ No" gives Yes, No."""
-    if not any(b in text for b in BOX):
+    """What stands next to each box to tick: "☐ Yes ☐ No" and "Yes ☐ No ☐" both give Yes, No."""
+    L = BOXED.split(text)
+    if len(L) < 2:
         return []
-    return [" ".join(x.split("\n")[0].split()).rstrip(" ,;/|") for x in re.split(f"[{BOX}]", text)[1:]]
+    tail = "" if re.search(r"[?:.]\s*$", L[0]) else re.split(r"\n|[?:]\s|(?<=\w{3})\.\s|\s{2,}|\t", L[0].strip())[-1]
+    one = lambda x: " ".join(x.split()).strip(" ,;/|_")
+    if tail and (not one(L[-1]).strip(".") or CHOICE.fullmatch(one(tail)) and not CHOICE.fullmatch(one(L[-1].split("\n")[0]))):
+        return [one(tail)] + [one(x.strip().split("\n")[-1]) for x in L[1:-1]]
+    return [re.sub(rf"^({CHOICE.pattern})\W+(if|please|describe|explain|comments?|details?|provide|specify|attach)\b.*", r"\1", one(x.split("\n")[0]), flags=re.I) for x in L[1:]]
+
+
+def choices(text):
+    """The labels, when they can be told apart."""
+    L = [x for x in labels(text) if x]
+    return L if len(L) > 1 and len({x.lower() for x in L}) == len(L) else []
+
+
+def ticked(text):
+    """What was ticked: "☒ Yes ☐ No" gives Yes."""
+    on = [bool(TICKED.fullmatch(m[0])) for m in re.finditer(f"{BOXED.pattern}|{TICKED.pattern}", text)]
+    return ", ".join(x for x, y in zip(labels(TICKED.sub("☐", text)), on) if x and y) if any(on) else ""
 
 
 def tick(text, label):
     """The text with the box next to this label ticked."""
-    n = labels(text).index(label)
-    at = [m.start() for m in re.finditer(f"[{BOX}]", text)][n]
-    return text[:at] + "☒" + text[at + 1:]
+    m = list(BOXED.finditer(text))[labels(text).index(label)]
+    return text[:m.start()] + crossed(m[0]) + text[m.end():]
+
+
+def crossed(box):
+    return "[X]" if box[0] == "[" else "(X)" if box[0] == "(" else "\uf0fe" if box >= "\ue000" else "☒"
+
+
+def into(text, v):
+    """The text with the answer after its "Response:"."""
+    m = SLOT.fullmatch(text)
+    return f"{m[1]} {v}" + re.sub(r"^[ \t_]+", "", m[2])
+
+
+def real(L):
+    """The choices of a dropdown without "Please select"."""
+    return [x for x in L if not (PLACEHOLDER.fullmatch(x) and "/" not in x)]
 
 
 TELLS = re.compile(r"\W*(please |kindly )?(complete|fill (in|out)|return|submit|respond to|answer) (and return |to )?(all|each|every|the|this|these|your)\b[^?]*", re.I)
 
 
 def asks(s):
-    return not TELLS.fullmatch(s) and len(s.split()) >= 3 and (s.rstrip(" .)*:").endswith("?") or bool(re.search(r"\?(\s|$)", s)) or bool(ASKS.match(s)))
+    s = s.replace("؟", "?")
+    return not TELLS.fullmatch(s) and len(s.split()) >= 3 and (s.rstrip(" .)*:_").endswith("?") or bool(re.search(r"\?(\s|$)", s)) or any(map(ASKS.match, s.split("\n"))))
+
+
+RULE = re.compile(rf"\b({WHO}s?|proposals?|bids?|tenders?|responses?|answers?|this (form|questionnaire|document|section))\b.{{0,40}}\b(must|shall|should|are (reminded|required|asked|requested|advised)|may not|is required)\b|\b{_ROOM}", re.I)
 
 
 class Word(Office):
@@ -554,43 +661,149 @@ class Word(Office):
                 styles[s.at.get("w:styleId")] = (n.at.get("w:val", "") if n else "").lower()
         self.sheets, self.spots, self.paras = [], {}, []
         self._walk(body, styles)
-        t = Sheet("Text")
-        t.under = ""
-        t.boxes = {}  # question paragraph: the paragraph with its boxes or dropdown
-        t.headings = set()
-        for i, (n, text, head) in enumerate(self.paras, 1):
-            if not text:
-                continue
-            t.cells[i, 1] = text
-            if head:
-                t.headings.add(i)
-                continue
-            i2 = i
-            while i2 < len(self.paras) and not self.paras[i2][1]:
-                i2 += 1
-            nxt = self.paras[i2] if i2 < len(self.paras) else None
-            here = labels(text)
-            if here and asks(re.split(f"[{BOX}]", text)[0]) and len(here) > 1:
-                t.boxes[i], text = i, re.split(f"[{BOX}]", text)[0].strip()
-                t.cells[i, 1] = text
-                t.lists.append(((i, 3, i, 3), here))
-            elif asks(text) and nxt and not nxt[2]:
-                o = labels(nxt[1])
-                o = o if len(o) > 1 and nxt[1][:1] in BOX else self._menu(nxt[0])
-                if o:
-                    t.boxes[i] = i2 + 1
-                    t.lists.append(((i, 3, i, 3), o))
-            if asks(text):
-                after = []
-                for _, x, h in self.paras[i:]:
-                    if h or asks(x):
-                        break
-                    if x and not PLACEHOLDER.fullmatch(x) and not labels(x):
-                        after.append(x)
-                if after:
-                    t.cells[i, 2] = "\n".join(after)
+        t = self._running(Sheet("Text"))
         if t.cells:
             self.sheets.append(t)
+
+    def _running(self, t):
+        """The running text: which paragraphs are questions, what stands under each, and where its answer goes."""
+        P, t.under = self.paras, ""
+        t.headings, t.asked, t.loose = set(), set(), []
+        t.boxes = {}  # question paragraph: {choice: the paragraph with its box or dropdown}
+        t.slots = {}  # question paragraph: (how the answer goes in, paragraph)
+        t.take = lambda r: self._question(t, r - 1)
+        text = lambda i: P[i][1]
+        after = lambda i: next((k for k in range(i + 1, len(P)) if text(k)), None)
+        label = lambda i: re.match(rf"\s*(?:{WHO}(?:'s|’s)?\s+)?(?:response|answer|reply)[^:\n]{{0,60}}:", text(i), re.I) and LEAD.match(text(i))
+        first = after(-1)
+        ours = first is not None and P[first][2] and ": response to " in text(first)  # a file this plugin wrote
+        for i, (n, x, head) in enumerate(P):
+            if not x:
+                continue
+            t.cells[i + 1, 1] = x
+            k = after(i)
+            if head:
+                t.headings.add(i + 1)
+            if ours:
+                hit = head == "heading 2"
+            else:
+                before = re.sub(r"[\s_]+$", "", re.split(f"{BOXED.pattern}|{TICKED.pattern}", x)[0])
+                line = re.search(r"\w.*[^_]_{3,}\s*$", x) and x.count("___") and not re.search(r"___\s*[^_\s]", x)
+                hit = asks(before) or not head and not LEAD.match(x) and not PLACEHOLDER.fullmatch(x) and not SIGN.match(x) and (k is not None and label(k) or line and len(before.split()) < 9 and not (t.cells.get((i, 1)) and SIGN.match(t.cells[i, 1])))
+            if hit:
+                t.asked.add(i + 1)
+            elif not head and self._title(x) and (k is None or asks(text(k)) or re.match(r"\W*(section|part|attachment|appendix|annex|schedule|exhibit)\b", x, re.I) or re.match(r"\d+\.\d", x)):
+                t.headings.add(i + 1)
+        marked_ = [r for r in t.asked if after(r - 1) is not None and label(after(r - 1))]
+        if len(marked_) > 2 and not ours:  # this form marks where it wants answers, so its other sentences aren't asking us
+            for r in sorted(t.asked - set(marked_)):
+                j = after(r - 1)
+                if not (labels(text(r - 1)) or re.search(r"__\s*$", text(r - 1)) or P[r - 1][2] or j is not None and (labels(text(j)) or text(j) and PLACEHOLDER.fullmatch(text(j)))):
+                    t.asked.discard(r)
+                    t.loose.append(r)
+        for r in sorted(t.asked):
+            if r in t.asked:
+                self._question(t, r - 1)
+        bare = [r for r in t.asked if not t.get(r, 2)]
+        if len(t.asked) > 3 and len(bare) >= .6 * len(t.asked):  # hardly anything is answered yet, so a short line on its own is a title
+            for r in sorted(t.asked - set(bare)):
+                L = [k for k in range(r, len(P)) if text(k) and k > t.slots[r][1]]
+                if L and not text(L[0] - 1) and not text(L[0] - 2) and text(L[0]) == t.get(r, 2) and len(text(L[0]).split()) < 9 and text(L[0])[-1] not in ".;!" and L[0] + 1 not in t.asked:
+                    t.headings.add(L[0] + 1)
+                    t.cells.pop((r, 2))
+        return t
+
+    @staticmethod
+    def _title(x):
+        """A line that names a section, in a file without heading styles."""
+        x = re.sub(r"[\s.…]*\d*$", "", x) if "…" in x or "...." in x else x
+        w = x.split()
+        return len(w) < 13 and x[-1:] not in ".?!;,:" and bool(re.match(r"\W*(section|part|attachment|appendix|annex|schedule|exhibit)\s+([\dA-Z]{1,4})\b", x, re.I) or len(w) > 1 and x.isupper() and not re.search(r"\d", x) or re.match(r"\d+\.\d+(\.\d+)*\.?\s+[A-Z]", x) and len(w) < 9)
+
+    def _question(self, t, i):
+        """Finds the bullets, boxes and answer that belong to the question in paragraph i."""
+        P = self.paras
+        n, text, head = P[i]
+        t.asked.add(i + 1)
+        end = i
+        num = lambda n: next((tuple(v for k in g.kids for v in k.at.values()) for g in n.all("numPr")), None)
+        if text.rstrip().endswith(":"):  # "including:" and the list under it are one question
+            while end + 1 < len(P) and P[end + 1][1] and not P[end + 1][2] and (re.match("[•▪◦·‣*–-]\\s", P[end + 1][1]) or num(P[end + 1][0]) and num(P[end + 1][0]) != num(n)):
+                end += 1
+                t.asked.discard(end + 1)
+            text = "\n- ".join([text] + [re.sub("^[•▪◦·‣*–-]\\s*", "", P[k][1]) for k in range(i + 1, end + 1)])
+        o = {}
+        here = choices(text) if len(self._boxes(n)) == len(labels(text)) else []
+        if here or ticked(text):
+            text = self._stem(text)
+        if here:
+            o = {v: i + 1 for v in here}
+        else:
+            k = next((k for k in range(end + 1, len(P)) if P[k][1]), None)
+            while k is not None and k < len(P) and P[k][1] and not P[k][2] and k + 1 not in t.asked:
+                x, L = P[k][1], labels(P[k][1])
+                m = self._menu(P[k][0]) if not o else []
+                if m:
+                    o, end = {v: k + 1 for v in m}, k
+                    break
+                if not L or len(x) > 200 or not all(L) or len(self._boxes(P[k][0])) != len(L) or self._stem(x) or set(L) & set(o):
+                    break
+                o.update({v: k + 1 for v in L})
+                end, k = k, k + 1
+            if len(o) < 2:
+                o, end = {}, min(end, i) if end == i else end
+        t.cells[i + 1, 1] = re.sub(r"[\s_]+$", "", text) or text
+        t.lists = [x for x in t.lists if x[0][0] != i + 1]
+        if o:
+            t.boxes[i + 1] = o
+            t.lists.append(((i + 1, 3, i + 1, 3), list(o)))
+        nxt = next((k for k in range(end + 1, len(P)) if P[k][1]), None)
+        mine = lambda k: k is not None and not P[k][2] and k + 1 not in t.asked and k + 1 not in t.headings
+        clear = lambda k: k < len(P) and not any(P[k][0].all("sectPr", "drawing", "pict", "br"))
+        if re.search(r"_{3,}\s*$", P[i][1]) and end == i:
+            t.slots[i + 1] = "in", i
+        elif mine(nxt) and LEAD.match(P[nxt][1]):
+            t.slots[i + 1] = "in", nxt
+        elif mine(nxt) and PLACEHOLDER.fullmatch(P[nxt][1]) and clear(nxt):
+            t.slots[i + 1] = "over", nxt
+        elif end + 1 < len(P) and not P[end + 1][1] and clear(end + 1) and P[end + 1][0].up is P[end][0].up:
+            t.slots[i + 1] = "over", end + 1
+        else:
+            t.slots[i + 1] = "after", end
+        got, on = [], ticked(P[i][1])
+        for k in range(end + 1, len(P)):
+            x = P[k][1]
+            if P[k][2] or k + 1 in t.asked or k + 1 in t.headings:
+                break
+            if LEAD.match(x):
+                x = LEAD.sub("", x, count=1)
+            on = on or ticked(x)
+            if x and not PLACEHOLDER.fullmatch(x) and not (labels(x) or ticked(x)):
+                got.append(x)
+        t.cells.pop((i + 1, 2), None)
+        t.cells.pop((i + 1, 3), None)
+        if got and not all(RULE.search(x) for x in got):
+            t.cells[i + 1, 2] = "\n".join(got)
+        if on:
+            t.cells[i + 1, 3] = on
+
+    @staticmethod
+    def _stem(x):
+        """The question in front of its boxes."""
+        a = re.split(f"{BOXED.pattern}|{TICKED.pattern}", x)[0]
+        L = labels(TICKED.sub("☐", x))
+        return (a[:a.rindex(L[0])] if L and L[0] and a.strip().endswith(L[0]) else a).strip()
+
+    @staticmethod
+    def _boxes(n):
+        """Every empty box in this part of the file, in order: (element, from, to)."""
+        out = []
+        for t in n.all("t", "checkBox", "sym"):
+            if t.tag == "t":
+                out += [(t, m.start(), m.end()) for m in BOXED.finditer(t.text)]
+            elif (sym(t) if t.tag == "sym" else checkbox(t)) == "☐":
+                out.append((t, 0, 0))
+        return out
 
     @staticmethod
     def _text(n):
@@ -601,9 +814,14 @@ class Word(Office):
                 if k.tag == "t":
                     out.append(k.text)
                 elif k.tag == "checkBox":  # the older kind, in forms made before 2010
-                    on = k.kid("checked") or k.kid("default")
-                    out.append("☒" if on is not None and not any(v in ("0", "false") for v in on.at.values()) else "☐")
-                elif k.tag == "sym" or k.tag == "tab":
+                    out.append(checkbox(k))
+                elif k.tag == "ddList":  # and the older kind of dropdown
+                    v, L = k.kid("result"), [e.at.get("w:val", "") for e in k.kids if e.tag == "listEntry"]
+                    v = v.at.get("w:val", "") if v is not None else ""
+                    out.append(L[int(v)] if v.isdigit() and int(v) < len(L) else "")
+                elif k.tag == "sym":
+                    out.append(sym(k))
+                elif k.tag == "tab":
                     out.append(" ")
                 elif k.tag in ("br", "cr"):
                     out.append("\n")
@@ -621,27 +839,48 @@ class Word(Office):
             if k.tag == "p":
                 st = next((x.at.get("w:val") for x in k.all("pStyle")), "")
                 name = styles.get(st, str(st).lower())
-                self.paras.append((k, self._text(k), name.startswith(("heading", "title", "subtitle"))))
+                self.paras.append((k, self._text(k), name if name.startswith(("heading", "title", "subtitle")) else ""))
             elif k.tag == "tbl":
                 sh = Sheet(f"Table {len(self.spots) + 1}")
+                last = next((t for _, t, h in reversed(self.paras) if t), "")
+                sh.near = last if len(last.split()) < 9 and last[-1:] not in ".?" and not PLACEHOLDER.fullmatch(last) and "__" not in last else ""
                 sh.under = next((t for _, t, h in reversed(self.paras) if h and t), "")
                 self.spots[sh.name] = {}
                 rows = [x for y in k.kids for x in ([y] if y.tag == "tr" else y.all("tr") if y.tag in ("sdt", "ins") else [])]
+                tall = {}  # cells merged downwards
                 for r, row in enumerate(rows, 1):
                     c = 1
                     for x in row.kids:
                         for tc in [x] if x.tag == "tc" else x.all("tc") if x.tag == "sdt" else []:
                             sh.cells[r, c] = self._text(tc)
                             self.spots[sh.name][r, c] = tc
-                            o = labels(sh.cells[r, c])
-                            o = o if len(o) > 1 else self._menu(tc)
+                            o = choices(sh.cells[r, c])
+                            o = o if o and len(self._boxes(tc)) == len(labels(sh.cells[r, c])) else self._menu(tc)
                             if o:
                                 sh.lists.append(((r, c, r, c), o))
                             w = next((g.at.get("w:val", "1") for g in tc.all("gridSpan")), "1")
-                            c += int(w) if w.isdigit() else 1
+                            w = int(w) if w.isdigit() else 1
+                            if w > 1:
+                                sh.merged.append((r, c, r, c + w - 1))
+                            down = next(tc.all("vMerge"), None) if tc.kid("tcPr") is not None else None
+                            if down is not None and down.up is tc.kid("tcPr"):
+                                if down.at.get("w:val") != "restart" and c in tall and r > 1:
+                                    tall[c][2] = r
+                                else:
+                                    tall[c] = [r, c, r, c + w - 1]
+                            else:
+                                got = tall.pop(c, None)
+                                if got and got[2] > got[0]:
+                                    sh.merged.append(tuple(got))
+                            c += w
+                    sh.merged += [tuple(x) for x in tall.values() if x[2] > x[0]]
                     sh.cells = {q: v for q, v in sh.cells.items() if v}
                 sh.own = set(self.spots[sh.name])
                 marks(sh)
+                for (r, c), v in sh.cells.items():
+                    m = SLOT.fullmatch(v)
+                    if m and ("\n" in m[1].strip() or self._room(self.spots[sh.name][r, c]) is not None):
+                        sh.inner[r, c] = m[2].strip(" \t\n_")
                 self.sheets.append(sh)
             elif k.tag in ("sdt", "sdtContent", "ins", "customXml", "smartTag"):
                 self._walk(k, styles)
@@ -649,35 +888,39 @@ class Word(Office):
     @staticmethod
     def _menu(n):
         """The choices of a dropdown built into the form."""
-        m = next(n.all("dropDownList", "comboBox"), None)
+        m = next(n.all("dropDownList", "comboBox", "ddList"), None)
         if m is None:
             return []
+        if m.tag == "ddList":
+            return real([k.at.get("w:val", "") for k in m.kids if k.tag == "listEntry"])
         at = lambda k, a: next((v for x, v in k.at.items() if x.endswith(":" + a)), "")
         return [v for k in m.kids for v in [(at(k, "displayText") or at(k, "value")).strip()] if v and not PLACEHOLDER.fullmatch(v)]
 
     def _choose(self, n, v):
         """Tick a box or set a dropdown, leaving the form control as it is."""
         o, d, edits = labels(self._text(n)), self.data, []
-        if v in o:
-            left = o.index(v)
-            for t in n.all("t", "checkBox"):
-                if t.tag == "checkBox":
-                    if left == 0:
-                        c = t.kid("checked")
-                        return [(c.a, c.b, f"<{t.pre}checked/>")] if c else [(t.close, t.close, f"<{t.pre}checked/>")]
-                    left -= 1
-                    continue
-                k = [m.start() for m in re.finditer(f"[{BOX}]", t.text)]
-                if left < len(k):
-                    edits.append((t.inner, t.close, escape(t.text[:k[left]] + "☒" + t.text[k[left] + 1:])))
-                    while t.up is not None and t.tag != "sdt" and t is not n:
-                        t = t.up
-                    c = next(t.all("checked"), None) if t.tag == "sdt" else None
-                    if c is not None:
-                        edits.append((c.a, c.b, re.sub(r'="[^"]*"', '="1"', d[c.a:c.b].decode(), count=1)))
-                    return edits
-                left -= len(k)
-        m = next(n.all("dropDownList", "comboBox"), None)
+        all_ = self._boxes(n)
+        if v in o and len(all_) == len(o):
+            t, a, b = all_[o.index(v)]
+            if t.tag == "checkBox":
+                c = t.kid("checked")
+                return [(c.a, c.b, f"<{t.pre}checked/>")] if c else [(t.close, t.close, f"<{t.pre}checked/>")]
+            if t.tag == "sym":
+                on = "0052" if "2" in t.at.get("w:font", "") else "F0FE"
+                return [(t.a, t.b, re.sub(r'(char=")[^"]*', rf"\g<1>{on}", d[t.a:t.b].decode()))]
+            edits.append((t.inner, t.close, escape(t.text[:a] + crossed(t.text[a:b]) + t.text[b:])))
+            while t.up is not None and t.tag != "sdt" and t is not n:
+                t = t.up
+            c = next(t.all("checked"), None) if t.tag == "sdt" else None
+            if c is not None:
+                edits.append((c.a, c.b, re.sub(r'="[^"]*"', '="1"', d[c.a:c.b].decode(), count=1)))
+            return edits
+        m = next(n.all("dropDownList", "comboBox", "ddList"), None)
+        if m is not None and m.tag == "ddList":
+            at = [k.at.get("w:val", "") for k in m.kids if k.tag == "listEntry"].index(v)
+            old = m.kid("result")
+            a, b = (old.a, old.b) if old is not None else (m.inner, m.inner)
+            return [(a, b, f'<{m.pre}result {m.pre}val="{at}"/>')]
         while m is not None and m.tag != "sdt":
             m = m.up
         ts = list(m.kid("sdtContent").all("t")) if m is not None and m.kid("sdtContent") is not None else []
@@ -696,6 +939,21 @@ class Word(Office):
         elif v or t and t not in BOX:
             edits.append(self._cell(tc, v, raw))
 
+    def _room(self, tc):
+        """The paragraph in this cell that ends in "Response:"."""
+        return next((p for p in reversed([k for k in tc.kids if k.tag == "p"]) if re.fullmatch(rf"(.*\n)?{LEAD.pattern}", self._text(p), re.I | re.S)), None)
+
+    def _append(self, p, v, raw):
+        """Puts the answer at the end of a paragraph, in place of a line drawn there."""
+        edits = []
+        for t in reversed(list(p.all("t"))):
+            x = re.sub(r"[\s_]+$", "", t.text)
+            if x != t.text:
+                edits.append((t.inner, t.close, escape(x)))
+            if x:
+                break
+        return edits + [(p.close, p.close, runs(" " + v, p.pre, self._look(p, raw)))]
+
     def _cell(self, tc, v, raw):
         p, first = tc.pre, next(tc.all("p"), None)
         ppr = raw(first.kid("pPr")) if first is not None else ""
@@ -713,6 +971,12 @@ class Word(Office):
         for (s, r, c), v in answers.items():
             v = clean(v)
             sh = next(x for x in self.sheets if x.name == s)
+            if c > IN:
+                p = self._room(self.spots[s][r, c - IN])
+                if p is None:
+                    raise Bad(f"there is already something after the last \"Response:\" in {s}, row {r}")
+                edits += self._append(p, v, raw)
+                continue
             m = marked(sh, r, c, v)
             if m:
                 for k, w in m.items():
@@ -720,32 +984,51 @@ class Word(Office):
                         self._mark(self.spots[s][r, k], w, edits, raw)
                 continue
             if v in (sh.options(r, c) or []):
-                edits += self._choose(self.paras[sh.boxes[r] - 1][0] if s == "Text" else self.spots[s][r, c], v)
+                edits += self._choose(self.paras[sh.boxes[r][v] - 1][0] if s == "Text" else self.spots[s][r, c], v)
                 continue
             if s == "Text":
                 q = self.paras[r - 1][0]
                 p = q.pre
-                r = sh.boxes.get(r, r)  # the words go under the boxes
-                q = self.paras[r - 1][0]
-                nxt = self.paras[r] if r < len(self.paras) else None
-                if nxt and not nxt[2] and PLACEHOLDER.fullmatch(nxt[1]) and nxt[0].up is q.up and not any(nxt[0].all("sectPr", "drawing", "pict", "br")):
-                    n = nxt[0]
+                how, at = sh.slots[r]
+                n = self.paras[at][0]
+                if how == "in":
+                    edits += self._append(n, v, raw)
+                elif how == "over":
                     ppr = raw(n.kid("pPr"))
                     run = next(n.all("r"), None)
-                    edits.append((n.a, n.b, f"<{p}p>{ppr}" + runs(v, p, plain(raw(run.kid("rPr"))) if run else self._look(q, raw)) + f"</{p}p>"))
-                    continue
-                edits.append((q.b, q.b, f"<{p}p>" + runs(v, p, self._look(q, raw)) + f"</{p}p>"))
+                    edits.append((n.a, n.b, f"<{p}p>{ppr}" + runs(v, p, plain(raw(run.kid("rPr"))) if run and self.paras[at][1] else self._look(q, raw)) + f"</{p}p>"))
+                    up = n.up
+                    while up is not None and up.tag in ("sdtContent", "sdt"):
+                        edits += [(x.a, x.b, "") for k in up.kids if k.tag == "sdtPr" for x in k.all("showingPlcHdr")]
+                        up = up.up
+                else:
+                    edits.append((n.b, n.b, f"<{p}p>" + runs(v, p, self._look(q, raw)) + f"</{p}p>"))
                 continue
             edits.append(self._cell(self.spots[s][r, c], v, raw))
         return self.save({"word/document.xml": splice(d, edits)})
 
     def place(self, s, r, c):
-        return self.paras[r - 1][0].a if s == "Text" else self.spots[s][r, c].a
+        """Where in the file this is, to put the questions in the order they are read."""
+        return self.paras[r - 1][0].a if s == "Text" else self.spots[s][r, c - IN if c > IN else c].a
 
     @staticmethod
     def _look(q, raw):
         r = next(q.all("r"), None)
         return plain(re.sub(r"<\w+:(b|bCs|i|iCs|u|color|caps)(\s[^>]*)?/>", "", raw(r.kid("rPr")) if r else ""))
+
+
+def sym(k):
+    """A letter from a picture font. In Wingdings some of them are boxes."""
+    font, x = k.at.get("w:font", ""), k.at.get("w:char", "")[-2:].upper()
+    if "ingdings" not in font:
+        return " "
+    two = font.strip().endswith("2")
+    return "☐" if x in (("A3", "2A") if two else ("A8", "6F", "71", "72")) else "☒" if x in (("52", "53", "54", "50") if two else ("FE", "FD", "FC", "FB", "78")) else " "
+
+
+def checkbox(k):
+    on = k.kid("checked") or k.kid("default")
+    return "☒" if on is not None and not any(v in ("0", "false") for v in on.at.values()) else "☐"
 
 
 def runs(v, p, rpr):
@@ -773,6 +1056,7 @@ class Csv:
         s = Sheet("Sheet")
         s.cells = {(r, c): v.strip() for r, row in enumerate(self.rows, 1) for c, v in enumerate(row, 1) if v.strip()}
         marks(s)
+        settle(s)
         self.sheets = [s]
 
     @staticmethod
@@ -784,8 +1068,13 @@ class Csv:
 
     def write(self, answers):
         rows = [list(r) for r in self.rows]
-        for (_, r, first), x in answers.items():
-            for c, v in (marked(self.sheets[0], r, first, x) or {first: x}).items():
+        s, puts = self.sheets[0], {}
+        for (_, r, c), x in answers.items():
+            m = marked(s, r, c, x)
+            puts.update({(r, k): v for k, v in m.items()} if m else {})
+        puts.update(s.becomes({(r, c): x for (_, r, c), x in answers.items() if not marked(s, r, c, x)}))
+        for (r, first), x in puts.items():
+            for c, v in ((first, x),):
                 rows[r - 1] += [""] * (c - len(rows[r - 1]))
                 rows[r - 1][c - 1] = ("'" + v) if re.match(r"[=+@]|-\D", v) else v
         o = io.StringIO(newline="")

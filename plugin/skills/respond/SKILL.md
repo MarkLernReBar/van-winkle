@@ -22,9 +22,9 @@ For an RFP, read the whole document first and tell the user, briefly: the deadli
 
 ## 2. Open it
 
-`V open file.xlsx --customer "Meridian Health" --due 2027-01-08 --look`, check that the questions and columns are right, then without `--look`. If not: `V look file.xlsx`, then `--map "Sheet:q=B,choice=C,text=D,id=A,rows=5-80"` (`choice` is the Yes/No or dropdown column, `text` the explanation).
+`V open file.xlsx --customer "Meridian Health" --due 2027-01-08 --look`, check that the questions and columns are right, then without `--look`. If not: `V look file.xlsx`, then `--map "Sheet:q=B,choice=C,text=D,id=A,rows=5-80"` (`choice` is the Yes/No or dropdown column, `text` the explanation). Give one map for each block, also for two blocks of one sheet. Sheets without a map are read as usual, and `--map "Cover:skip"` leaves one out. Running text is the sheet `Text`: one paragraph is `--map "Text:q=A,text=B,rows=42-42"`.
 A Google Sheet or Doc: download it as .xlsx or .docx, work on that, and upload the result.
-Compare the count with what you can see in the file, and look at what was `Read as headings`. A question nobody noticed is the one that loses the deal. Say which tabs were not taken. `THEIR RULE` is a length limit written in the document: `--limit "300 char"` enforces it.
+Compare the count with what you can see in the file, and look at what was `Read as headings`. A question nobody noticed is the one that loses the deal. Say which tabs were not taken. `NOT READ` lists tables, blanks and signature lines that are still empty: take them with a map or tell the user, who signs. `What stood there already` shows text found where answers go. If it is the form's own instruction, open with `--over`. If there are requirements without a place to answer ("The system shall…"), use `V rfp`. `THEIR RULE` is a length limit written in the document: `--limit "300 char"` enforces it.
 
 A PDF, a web portal or pasted text: write the questions to a .json file, `[{"id": "1.1", "section": "Access", "q": "...", "options": ["Yes", "No"], "limit": [500, "char"]}]`, word for word and all of them, and open that. The result comes out as a Word file or a CSV to paste from.
 
