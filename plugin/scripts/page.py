@@ -8,14 +8,17 @@ def write(A, b, J, out):
     if J:
         for q in J["questions"]:
             qs.append({k: q[k] for k in ("n", "id", "section", "q", "state", "answer", "pick", "from", "flags", "far", "who", "why", "by", "had") if q.get(k)})
+            if A.extra(q):
+                qs[-1]["extra"] = A.extra(q)
             for i in q.get("from", []):
                 try:
                     t, where, old, x = b.source(i)
                     src[i] = {"where": where, "old": old, "text": x["a"] if x else t, "by": (x or {}).get("by", "")}
                 except A.Bad:
                     src[i] = {"where": "retired since", "old": True, "text": "", "by": ""}
+    clash = b.clashes()
     data = {"name": b.cfg["name"], "today": str(A.today()), "job": J and {"customer": J["customer"], "due": J.get("due"), "sent": J.get("sent")}, "qs": qs, "src": src, "lib": lib,
-            "uneven": A.uneven(J) if J else [], "clash": [[x["id"], y["id"], w] for x, y, w in b.clashes()],
+            "uneven": A.uneven(J, b) if J else [], "clash": [[x["id"], y["id"], w] for x, y, w in clash], "said": {y["id"]: [y["q"], y["a"]] for p in clash for y in p[:2] if y.get("doc")},
             "docs": [{"title": d["title"], "on": d["on"], "due": b.due(d), "old": b.stale(d)} for d in b.docs.values()]}
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "look.css"), encoding="utf-8") as f:
@@ -52,7 +55,7 @@ const day=s=>s?new Date(s+'T12:00').toLocaleDateString(undefined,{month:'short',
 const S={approved:'Approved',draft:'Drafted',check:'To look at',ask:'Waiting for someone',open:'Still to do',theirs:'Filled in by them',skip:'Skipped'},by=Object.fromEntries(D.lib.map(x=>[x.id,x]));
 const of=k=>D.qs.filter(q=>k.includes(q.state)),fill=s=>E(s).replace(/\{customer\}/g,D.job?E(D.job.customer):'the customer');
 const from=q=>(q.from||[]).map(i=>{const s=D.src[i];return`<details><summary>Source: ${E(s.where)}${s.by?', checked by '+E(s.by):''}${s.old?', out of date':''}</summary><p>${fill(s.text)}</p></details>`}).join('');
-const row=q=>`<div class="qa"><p class="no">${E(q.id||q.n)}</p><p>${E(q.q)}</p><div>${q.state=='ask'?`<p>${E(q.why||'Nobody has answered this yet')}</p><span class="who dim">Waiting for ${E(q.who)}</span>`:q.state=='open'?'<p class="dim">Still to do</p>':q.state=='theirs'?`<p class="dim">Already in their file: ${E(q.had)}</p>`:q.state=='skip'?`<p class="dim">Skipped. ${E(q.why)}</p>`:`<p class="an">${q.pick?`<span class="pick">${E(q.pick)}</span>`:''}${E(q.answer)}</p>${(q.flags||[]).map(f=>`<span class="${q.state=='check'?'need':'dim'}">${E(f)}</span>`).join('')}${q.far&&q.state!='approved'?`<span class="dim">Matched by meaning: ${E(q.far)}</span>`:''}${from(q)}${q.by?`<span class="who dim">Approved by ${E(q.by)}</span>`:''}`}</div></div>`;
+const row=q=>`<div class="qa"><p class="no">${E(q.id||q.n)}</p><p>${E(q.q)}</p><div>${q.state=='ask'?`<p>${E(q.why||'Nobody has answered this yet')}</p><span class="who dim">Waiting for ${E(q.who)}</span>`:q.state=='open'?'<p class="dim">Still to do</p>':q.state=='theirs'?`<p class="dim">Already in their file: ${E(q.had)}</p>`:q.state=='skip'?`<p class="dim">Skipped. ${E(q.why)}</p>`:`<p class="an">${q.pick?`<span class="pick">${E(q.pick)}</span>`:''}${E(q.answer)}</p>${(q.extra||[]).map(x=>`<span class="who">Column ${E(x)}</span>`).join('')}${(q.flags||[]).map(f=>`<span class="${q.state=='check'?'need':'dim'}">${E(f)}</span>`).join('')}${q.far&&q.state!='approved'?`<span class="dim">Matched by meaning: ${E(q.far)}</span>`:''}${from(q)}${q.by?`<span class="who dim">Approved by ${E(q.by)}</span>`:''}`}</div></div>`;
 const list=L=>{let h='',s=null;L.forEach(q=>{if((q.section||'')!=s){s=q.section||'';h+=s?`<h2>${E(s)}</h2>`:''}h+=row(q)});return h};
 const P={
 now(){const c=of(['check']),w={};of(['ask']).forEach(q=>(w[q.who]=w[q.who]||[]).push(q));const n=Object.keys(S).filter(k=>of([k]).length);
@@ -60,7 +63,7 @@ now(){const c=of(['check']),w={};of(['ask']).forEach(q=>(w[q.who]=w[q.who]||[]).
  +(D.uneven.length?`<h2>These contradict each other</h2>${D.uneven.map(([a,b,y])=>`<p class="need">Questions ${a} and ${b}: ${E(y)}</p>`).join('')}`:'')+(c.length?`<h2>Look at these</h2>${c.map(row).join('')}`:'')+Object.entries(w).map(([k,L])=>`<h2>${E(k)} has ${N(L.length,'question')}</h2>${L.map(row).join('')}`).join('')+(c.length||Object.keys(w).length||D.uneven.length?'':`<p class="empty">${of(['open']).length?'Nothing is waiting for a person yet.':'Nothing left to look at.'}</p>`)},
 all(){return list(D.qs)},
 library(){const L=D.lib,item=x=>`<div class="qa" data-t="${E((x.q+' '+x.a).toLowerCase())}"><p class="no">${x.id}</p><p>${fill(x.q)}</p><div><p class="an">${x.pick&&x.pick!=x.a?`<span class="pick">${E(x.pick)}</span>`:''}${fill(x.a)}</p><span class="${x.old?'need':'who dim'}">${x.old?'Out of date since '+day(x.due):E(x.src)+', '+day(x.on)+(x.by?', checked by '+E(x.by):'')}</span></div></div>`;
- return(D.clash.length?`<h2>These disagree</h2>${D.clash.map(([a,b,w])=>`<p class="need">${E(w)}</p>${item(by[a])}${item(by[b])}`).join('')}`:'')+(D.docs.length?`<h2>Documents</h2>${D.docs.map(d=>`<p>${E(d.title)} <span class="${d.old?'need':'dim'}">${d.old?'out of date since '+day(d.due):'good until '+day(d.due)}</span></p>`).join('')}`:'')+`<h2>${N(L.length,'answer')}</h2><input class="find" type="search" placeholder="Search answers" aria-label="Search answers">`+[...L].sort((a,b)=>b.old-a.old).map(item).join('')}};
+ return(D.clash.length?`<h2>These disagree</h2>${D.clash.map(([a,b,w])=>`<p class="need">${E(w)}</p>${[a,b].map(i=>by[i]?item(by[i]):D.said[i]?`<div class="qa"><p class="no">${E(i)}</p><p>${E(D.said[i][0])}</p><div><p class="an">${E(D.said[i][1])}</p></div></div>`:'').join('')}`).join('')}`:'')+(D.docs.length?`<h2>Documents</h2>${D.docs.map(d=>`<p>${E(d.title)} <span class="${d.old?'need':'dim'}">${d.old?'out of date since '+day(d.due):'good until '+day(d.due)}</span></p>`).join('')}`:'')+`<h2>${N(L.length,'answer')}</h2><input class="find" type="search" placeholder="Search answers" aria-label="Search answers">`+[...L].sort((a,b)=>b.old-a.old).map(item).join('')}};
 const T=D.job?{now:'What is left',all:'Every question',library:'Library'}:{library:'Library'};
 function go(){const k=T[location.hash.slice(1)]?location.hash.slice(1):Object.keys(T)[0];
  $('nav').innerHTML=Object.entries(T).map(([i,t])=>`<a href="#${i}"${i==k?' aria-current="page"':''}>${t}</a>`).join('');$('main').innerHTML=P[k]();

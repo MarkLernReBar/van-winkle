@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Questionnaire</title>
+<meta name="claude:search" content="A working page for answering a customer's questionnaire together: an RFP or a security questionnaire. Each person sees their own questions first, with a suggested draft and its source, and answers, agrees or passes it on. One person approves. A dark band on top draws every question as a small bar.">
+<link rel="stylesheet" href="look.css">
+<style>
+.band{background:var(--night);padding:26px var(--pad) 24px}
+.top{display:flex;gap:10px;align-items:center;min-height:34px;margin:-6px 0 14px;color:var(--mist);font-size:15px}.top b{flex:1;font-weight:500}
+claude-share,claude-people{--claude-color:var(--bone);--claude-background:transparent}
+.band .by{margin:9px 0 0;font-size:17px}
+/* the questionnaire itself: a bar for each question, and yours are the ones awake */
+#sheet{display:flex;flex-wrap:wrap;gap:5px;margin:22px 0 14px;cursor:pointer}
+#sheet i{flex:1 0 34px;max-width:110px;height:11px;border-radius:2.5px;background:#2f4254}#sheet.many i{flex:none;width:13px;height:6px}
+#sheet .said,.key .said{background:#7d93a6}#sheet .approved,.key .approved{background:#4cc4b2}#sheet .mine,.key .mine{background:var(--ember)}.key .open{background:#2f4254;box-shadow:0 0 0 1px #55697a}
+.key{display:flex;flex-wrap:wrap;gap:4px 22px;margin:0;padding:0;list-style:none;color:var(--mist);font-size:15px}.key i{display:inline-block;width:14px;height:6px;border-radius:2px;margin-right:8px;vertical-align:.13em}.key b{color:var(--bone);font-weight:600}
+nav{display:flex;gap:4px;padding:0 max(8px,(100% - 1200px)/2 - 13px);border-bottom:1px solid var(--line);overflow-x:auto;position:sticky;top:0;background:var(--bg);z-index:2;scrollbar-width:none}nav::-webkit-scrollbar{display:none}
+nav button{flex:none;padding:14px 13px;color:var(--dim);background:none;border:0;border-bottom:2px solid transparent;font-weight:550;white-space:nowrap;cursor:pointer}nav button[aria-current]{color:var(--ink);border-color:var(--ink)}
+#tools,main{max-width:1240px;margin:0 auto;padding-inline:20px}#tools:not(:empty){padding-top:16px}
+#tools label{color:var(--dim)}
+select,input,textarea{border:1px solid var(--edge);border-radius:var(--r);background:var(--raise);padding:10px 12px;font-size:16px;max-width:100%}select{min-height:44px}:is(select,input,textarea):focus-visible{outline-color:var(--ink);outline-offset:0}
+main{padding-bottom:120px}main h2{margin:34px 0 4px}main h2 span{color:var(--dim);font-family:var(--text);font-size:16px;margin-left:8px}
+.empty,.lead{color:var(--dim);max-width:62ch}.lead{margin:4px 0 10px}
+.q{border-bottom:1px solid var(--line);scroll-margin-top:54px}
+.names{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr));gap:9px;margin:14px 0 10px}.names .btn{display:flex;justify-content:space-between;gap:14px;text-align:left;background:var(--raise);min-height:52px;align-items:center;overflow-wrap:anywhere}.names small{color:var(--dim);font-weight:400;flex:none;font-size:15px}
+.q>button{display:grid;grid-template-columns:58px minmax(0,1fr) 210px;gap:4px 22px;width:100%;text-align:left;background:none;border:0;padding:16px 0;cursor:pointer;align-items:baseline}
+.q>button>*{overflow-wrap:anywhere}.q .no{color:var(--dim);font-variant-numeric:tabular-nums}.q .st{color:var(--dim);font-size:15px}.q .st.need{color:var(--hot)}
+.q:not(.on)>button .qq{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.q.on>button{padding-bottom:12px}
+/* open: the customer's words, in the voice of a printed form, and everything of ours below them in the plain one */
+.q.on>button .qq{white-space:pre-line;font:500 25px/1.22 var(--display);max-width:36em;text-wrap:pretty}.q.on>button .qq.long{font-size:19px;line-height:1.36;max-width:42em}.qq small b{display:none;font-weight:400;margin-right:12px}.qq small{display:block;font:15px/1.5 var(--text);color:var(--dim)}
+.q:not(.on)>button:hover .qq{text-decoration:underline;text-decoration-color:var(--edge);text-underline-offset:3px}
+.peek{grid-column:2;color:var(--dim);white-space:pre-line}
+.body{padding:0 0 24px 80px;max-width:920px}
+.body p{margin:0 0 10px;overflow-wrap:anywhere}.say{background:var(--raise);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;margin:0 0 12px}.say p:last-child{margin:0}.say .t{white-space:pre-line;font-size:17px}
+.say small,.dim{color:var(--dim);font-size:15px}.say .h{display:flex;flex-wrap:wrap;gap:2px 10px;margin-bottom:6px;font-weight:600}.say .h small{font-weight:400}
+.pick{display:inline-block;font-weight:600;border:1px solid var(--edge);border-radius:4px;padding:0 7px;margin-right:9px}
+.warn{display:block;margin-top:8px}.warn .need{display:block}
+.acts{display:flex;flex-wrap:wrap;gap:9px;margin-top:14px}
+.btn{min-height:44px;padding:9px 16px;border-radius:var(--r);border:1px solid var(--edge);background:none;font-weight:600;cursor:pointer}.btn:hover{border-color:var(--ink)}
+.btn.p{background:var(--ink);color:var(--bg);border-color:var(--ink)}.btn:disabled{opacity:.5;cursor:default}
+.lnk{background:none;border:0;padding:8px 0;color:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.form{margin:14px 0 0}.form label{display:block;font-weight:600;margin:14px 0 6px}.form label small{font-weight:400;color:var(--dim);font-size:15px}
+textarea{width:100%;field-sizing:content;max-height:60vh;min-height:128px;line-height:1.5;resize:vertical;display:block}
+fieldset{border:0;padding:0;margin:0 0 4px;display:flex;flex-wrap:wrap;gap:8px}legend{font-weight:600;padding:0;margin-bottom:6px}
+.opt{position:relative;margin:0!important}.opt input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}.opt span{display:flex;align-items:center;min-height:44px;padding:8px 15px;border:1px solid var(--edge);border-radius:var(--r);background:var(--raise);font-weight:500}.opt input:checked+span{background:var(--ink);color:var(--bg);border-color:var(--ink)}.opt input:focus-visible+span{outline:2px solid var(--hot);outline-offset:2px}
+.err{color:var(--hot);font-weight:550;margin:10px 0 0!important}
+#hits{display:grid;gap:8px;margin:10px 0;max-width:520px}#hits .btn{display:flex;gap:10px;text-align:left;flex-wrap:wrap}#hits small{color:var(--dim);font-weight:400}
+#net{position:fixed;right:18px;bottom:18px;border-radius:11px;padding:12px 18px;max-width:min(420px,calc(100vw - 32px));z-index:3}
+main>h2:first-child,main>section:first-child h2{margin-top:22px}
+.foot{color:var(--dim);font-size:15px;max-width:70ch;margin:44px 0 0}
+@media(max-width:760px){.band{padding:16px 16px 16px}.top{margin-bottom:6px}.band .by{font-size:16px;margin-top:6px}nav button{padding-inline:11px}main h2{margin-top:26px}main>h2:first-child,main>section:first-child h2{margin-top:16px}.q.on>button .no{display:none}.qq small b{display:inline}.acts .btn.p:first-child:nth-last-child(n+3){flex-basis:100%}.q.on>button .qq{font-size:23px}.q.on>button .qq.long{font-size:18px}.q>button{grid-template-columns:minmax(0,1fr);padding:14px 0}.q .no{font-size:15px}.peek{grid-column:1}.body{padding-left:0}#tools,main{padding-inline:16px}#sheet{gap:4px;margin:14px 0 10px}#sheet i{flex-basis:26px;height:9px}#sheet.many i{flex:none;width:10px;height:6px}.acts .btn{flex:1 1 auto}#net{right:16px;left:16px;text-align:center}}
+</style>
+</head>
+<body>
+<header class="band"><div class="top"><b id="co"></b><claude-people></claude-people><claude-share></claude-share></div><h1 id="head">Opening the questionnaire</h1><p class="by" id="sub"></p><div id="sheet" role="img" aria-label="" hidden></div><ul class="key" id="key"></ul></header>
+<nav id="nav" aria-label="Pages"></nav>
+<div id="tools"></div>
+<main id="main"></main>
+<div id="net" class="nite" role="status" hidden></div>
+<script src="core.js"></script>
+<script>
+{
+const W = Winkle, $ = (i) => document.getElementById(i)
+// Everything on this page came from a customer or a colleague. It is only ever set as text, never as HTML.
+const el = (t, p, ...kids) => {
+  const e = document.createElement(t)
+  for (const [k, v] of Object.entries(p || {})) if (v != null && v !== false) k in e && k !== 'list' ? (e[k] = v) : e.setAttribute(k, v)
+  e.append(...kids.flat(9).filter((x) => x != null && x !== false && x !== ''))
+  return e
+}
+const btn = (text, onclick, cls) => el('button', { type: 'button', className: 'btn' + (cls ? ' ' + cls : ''), onclick }, text)
+const N = (n, w) => n.toLocaleString() + ' ' + w + (n === 1 ? '' : 's')
+const norm = (s) => W.str(s).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
+const rid = () => [...crypto.getRandomValues(new Uint8Array(9))].map((x) => x.toString(36).padStart(2, '0')).join('')
+const NOBODY = 'nobody yet'
+
+let db, user, uid = null, myName = '', owner = false, info = null, boss = null, slow, over = '', gone = '', got = { job: false, says: false }
+let Q = [], says = new Map(), S = new Map(), names = {}, tab = '', as = '', find = '', more = {}, dirty = false, shown = '', turn = 0
+const rows = new Map(), forms = new Map()
+
+// ---- what this device keeps: unsent text, and answers on their way. In this browser, and in memory if it refuses.
+const mem = new Map()
+const pre = () => 'vw:' + info.key + ':' + uid + ':'
+const keep = {
+  get(k) { try { const v = localStorage.getItem(pre() + k); if (v) return JSON.parse(v) } catch {} return mem.get(pre() + k) || null },
+  set(k, v) { k = pre() + k; mem.set(k, v); try { localStorage.setItem(k, JSON.stringify(v)); return true } catch { return false } },
+  del(k) { k = pre() + k; mem.delete(k); try { localStorage.removeItem(k) } catch {} },
+  sent(k, r) { if ((keep.get(k)?.r ?? r) === r) keep.del(k) }, // another window may have put something newer there
+  all(p) { p = pre() + p; let ks = [...mem.keys()]; try { ks = ks.concat(Object.keys(localStorage)) } catch {} return [...new Set(ks)].filter((k) => k.startsWith(p)).map((k) => k.slice(pre().length)) },
+}
+self.claude?.hot?.snapshot?.(() => Object.fromEntries(mem))
+
+// ---- sending. Each person writes one document, their own, so nobody can overwrite anybody.
+let out = { a: {}, ok: {} }, sent = { a: {}, ok: {} }, busy = false, wait = 0, timer, stuck = ''
+const waiting = () => Object.keys(out.a).length + Object.keys(out.ok).length
+function say(slot, n, e) {
+  const x = { ...W.entry({}), r: rid(), at: new Date().toISOString(), ...e }
+  out[slot][n] = x
+  keep.set('o:' + slot + ':' + n, x)
+  return x
+}
+const FULL = 200000, big = (x) => new TextEncoder().encode(JSON.stringify(x)).length // a document holds 256 KiB
+async function send(data) {
+  const d = db.doc('says/' + uid), mine = W.obj(says.get(uid))
+  if (big(mine) + big(data) > FULL) // make room: what Claude has taken in already is no longer needed here
+    for (const q of Q) for (const s of ['a', 'ok']) if (!data[s][q.n] && (q.done || []).includes(W.obj(W.obj(mine[s])[q.n]).r)) data[s][q.n] = null
+  try { return await d.update(data) } catch (e) {
+    if (e?.code !== 'invalid_argument') throw e
+    const s = await d.get()
+    if (s.exists || s.metadata?.fromCache) throw s.exists ? e : { code: 'unavailable' }
+    await d.set({ a: {}, ok: {} })
+    return d.update(data)
+  }
+}
+async function flush() {
+  clearTimeout(timer)
+  if (busy || !db || !uid || !waiting()) return net()
+  busy = true
+  net()
+  const data = { a: { ...out.a }, ok: { ...out.ok } }, now = structuredClone(data)
+  try {
+    await Promise.race([send(data), new Promise((_, no) => setTimeout(() => no({ code: 'unavailable' }), 20000))])
+    wait = 0
+    stuck = ''
+    for (const s of ['a', 'ok']) for (const [n, e] of Object.entries(now[s])) {
+      sent[s][n] = e
+      if (out[s][n]?.r === e.r) delete out[s][n], keep.sent('o:' + s + ':' + n, e.r)
+    }
+    busy = false
+    if (waiting()) return flush()
+    net('Saved')
+  } catch (e) {
+    busy = false
+    stuck = e?.code === 'invalid_argument' && big(W.obj(says.get(uid))) + big(now) > FULL ? 'You have written more than this page can hold for one person. Ask whoever shared it to take your answers in and send the page again. What you wrote is kept on this device.'
+      : e?.code === 'invalid_argument' ? 'This page lets you read but not write. Ask whoever shared it to make you a Contributor. What you wrote is kept on this device.'
+      : e?.code === 'quota_exceeded' ? 'The page is full. Tell whoever shared it. What you wrote is kept on this device.' : ''
+    wait = Math.min(wait * 2 || 2000, 30000)
+    timer = setTimeout(flush, wait)
+    net()
+  }
+}
+let quiet
+function net(done) {
+  const n = $('net'), w = waiting()
+  clearTimeout(quiet)
+  const t = done && !w ? done : !w ? '' : stuck || (wait ? N(w, 'change') + ' not sent yet. Kept on this device, and sent when you are connected' : 'Saving')
+  n.hidden = !t
+  if (n.textContent !== t) n.textContent = t
+  if (done && !w) quiet = setTimeout(() => (n.hidden = true), 2500)
+}
+addEventListener('online', () => { wait = 0; flush() })
+document.addEventListener('visibilitychange', () => { if (!document.hidden && waiting()) flush() })
+// The server's copy of what I said. If something newer from here isn't in it, it goes again.
+function mineBack(d) {
+  let again = false
+  for (const s of ['a', 'ok']) for (const [n, e] of Object.entries(sent[s])) {
+    const there = W.entry(W.obj(W.obj(d)[s])[n])
+    delete sent[s][n]
+    if (there.r !== e.r && there.at < e.at && !out[s][n]) { out[s][n] = e; again = true }
+  }
+  if (again) flush()
+}
+
+// ---- where everything stands
+function think() {
+  const all = new Map(says)
+  if (uid) {
+    const d = W.obj(says.get(uid))
+    all.set(uid, { a: { ...W.obj(d.a), ...sent.a, ...out.a }, ok: { ...W.obj(d.ok), ...sent.ok, ...out.ok } })
+  }
+  S = new Map(Q.map((q) => [q.n, W.stand(q, all, boss)]))
+}
+const nameOf = (id) => (id === uid && myName) || names[id] || 'Someone'
+async function learn() {
+  const ids = new Set(boss ? [boss] : [])
+  for (const s of S.values()) for (const e of s.said) ids.add(e.id)
+  if (!user || !ids.size) return
+  const ps = W.obj(await user.profiles([...ids]))
+  let news = false
+  for (const id of ids) { const n = W.str(ps[id]?.name); if (n && names[id] !== n) { names[id] = n; news = true } }
+  if (news) draw()
+}
+const isMine = (q) => !!as && norm(S.get(q.n).who) === norm(as)
+const kind = (q) => { const s = S.get(q.n); return s.state === 'approved' ? 'approved' : s.owed && isMine(q) ? 'mine' : s.owed || s.state === 'open' || s.state === 'ask' ? 'open' : 'said' }
+const spoke = (q) => S.get(q.n).said.find((e) => e.id === uid)
+const canSay = () => !!uid && !!db
+const owing = () => [...new Map(Q.map((q) => S.get(q.n)).filter((s) => s.owed && s.who !== NOBODY).map((s) => [norm(s.who), s.who])).values()].sort()
+const asking = () => tab === 'yours' && !as && owing().length > 0
+
+// ---- screens
+function draw() {
+  if (!info) return
+  think()
+  band()
+  const f = document.activeElement
+  if ($('main').contains(f) && /^(TEXTAREA|INPUT|SELECT)$/.test(f.tagName)) { dirty = true; for (const n of rows.keys()) if (rows.get(n).el.isConnected) row(n) ; return }
+  dirty = false
+  lists()
+  if (f && f !== document.activeElement && f.isConnected) f.focus({ preventScroll: true })
+}
+document.addEventListener('focusout', () => setTimeout(() => dirty && draw(), 150))
+function band() {
+  document.title = info.customer + ' questionnaire'
+  const c = { mine: 0, open: 0, said: 0, approved: 0 }
+  const cells = Q.map((q) => { const k = kind(q); c[k]++; return k })
+  $('co').textContent = info.company
+  $('head').textContent = c.mine ? N(c.mine, 'question') + ' for you' : asking() ? 'Which are yours?' : c.approved === Q.length && Q.length ? 'Every answer is approved' : info.customer
+  const d = info.due && Math.round((new Date(info.due + 'T12:00') - new Date(new Date().toDateString()).getTime() - 432e5) / 864e5)
+  const when = info.due && new Date(info.due + 'T12:00').toLocaleDateString(undefined, { month: 'long', day: 'numeric' })
+  $('sub').replaceChildren(...[c.mine || asking() ? info.customer : N(Q.length, 'question'), info.due ? ', due ' + when + (d > 0 ? ', ' + N(d, 'day') + ' left' : d === 0 ? ', which is today' : ', ' + N(-d, 'day') + ' ago') : '', '. ' + over].filter(Boolean))
+  const sh = $('sheet')
+  sh.hidden = !Q.length
+  sh.className = Q.length > 150 ? 'many' : ''
+  if (sh.children.length !== Q.length) sh.replaceChildren(...Q.map(() => el('i')))
+  cells.forEach((k, i) => { if (sh.children[i].className !== k) sh.children[i].className = k })
+  const words = { mine: 'for you', open: 'still to answer', said: 'to be approved', approved: 'approved' }
+  const shown = Object.keys(words).filter((k) => c[k])
+  sh.setAttribute('aria-label', shown.map((k) => c[k] + ' ' + words[k]).join(', '))
+  $('key').replaceChildren(...shown.map((k) => el('li', {}, el('i', { className: k }), el('b', {}, c[k].toLocaleString()), ' ' + words[k])))
+}
+$('sheet').onclick = (e) => { const i = [...$('sheet').children].indexOf(e.target); if (i >= 0) goto(Q[i].n) }
+function goto(n) { tab = 'all'; find = ''; more.at = n; open(n, true); location.hash = 'q' + n }
+const iApprove = () => !!uid && uid === boss
+const tabs = () => ({ yours: 'Yours', ...(iApprove() ? { approve: 'To approve' } : {}), progress: 'Who owes what', all: 'All' })
+function lists() {
+  const T = tabs()
+  if (!T[tab]) tab = Q.some(isMine) ? 'yours' : iApprove() ? 'approve' : owner ? 'progress' : 'yours'
+  $('nav').replaceChildren(...Object.entries(T).map(([k, t]) => el('button', { type: 'button', id: 'tab-' + k, 'aria-current': k === tab ? 'page' : null, onclick: () => { tab = k; more = {}; location.hash = k; lists(); band(); scrollTo(0, Math.min(scrollY, $('nav').offsetTop)) } }, t)))
+  tools()
+  const L = [...VIEW[tab]().flat(9).filter(Boolean),
+    el('p', { className: 'foot' }, 'Everyone this page is shared with can read every question, draft and answer on it, and see who wrote what and when. At work, whoever shared it can usually also see who opened it.' + (info.skipped ? ' ' + N(info.skipped, 'question') + ' left out: already filled in by ' + info.customer + ', or skipped.' : ''))]
+  // Rows change in place. Moving them would lose a click or the focus, so only when the list itself is another one.
+  const now = tab + turn + L.map((e) => e.id || e.outerHTML).join('\n')
+  if (now !== shown) $('main').replaceChildren(...L)
+  shown = now
+}
+function tools() {
+  const t = $('tools')
+  if (t.dataset.tab === tab && tab === 'all') return
+  t.dataset.tab = tab
+  if (tab === 'all') return t.replaceChildren(el('input', { id: 'srch', type: 'search', placeholder: 'Search questions and answers', 'aria-label': 'Search questions and answers', value: find, style: 'width:min(520px,100%)', oninput: (e) => { find = e.target.value; more = {}; lists() } }))
+  const all = [...new Map([...(info.people || []), ...Q.map((q) => S.get(q.n).who)].filter((x) => x && x !== NOBODY).map((x) => [norm(x), x])).values()].sort()
+  if (tab !== 'yours' || !all.length || asking()) return t.replaceChildren()
+  const s = el('select', { id: 'as', onchange: () => iAm(s.value) }, as ? null : el('option', { value: '' }, 'Choose your name'), all.map((x) => el('option', { value: x }, x)))
+  s.value = all.find((x) => norm(x) === norm(as)) || ''
+  t.replaceChildren(el('label', { htmlFor: 'as' }, 'Questions for '), s)
+}
+function iAm(x) {
+  as = x
+  keep.set('as', as)
+  draw()
+  const f = Q.find((q) => isMine(q) && S.get(q.n).owed)
+  if (f) open(f.n, false, true)
+}
+const some = (key, L, make) => {
+  const n = Math.max(more[key] || 60, more.at ? L.findIndex((q) => q.n === more.at) + 5 : 0)
+  return [L.slice(0, n).map(make), L.length > n && btn('Show more of ' + L.length.toLocaleString(), () => { more[key] = n + 100; lists() })]
+}
+const group = (title, L, note, make) => L.length ? [el('h2', {}, title, el('span', {}, L.length.toLocaleString())), note && el('p', { className: 'lead' }, note), ...some(title, L, make || ((q) => row(q.n)))] : []
+const has = (q) => q.a || q.pick || S.get(q.n).said.length
+const alarm = (q) => { const s = S.get(q.n); return s.state === 'check' || s.state === 'differ' || (!s.said.length && (q.warn || []).length > 0) || s.no || q.told }
+const VIEW = {
+  yours() {
+    const m = Q.filter((q) => isMine(q) && S.get(q.n).owed), d = Q.filter((q) => spoke(q))
+    return [
+      !uid && el('p', { className: 'need' }, 'Claude can’t tell who you are on this page, so nothing can be saved here. Open it signed in to Claude, or ask for your questions as a sheet.'),
+      asking() && el('p', { className: 'lead', style: 'margin-top:18px' }, 'Choose your name. What you write is kept under the name you are signed in with, whatever you choose here.'),
+      asking() ? el('div', { className: 'names', role: 'group', 'aria-label': 'Choose your name' }, owing().map((x) => { const n = Q.filter((q) => S.get(q.n).owed && norm(S.get(q.n).who) === norm(x)).length; return btn([x, el('small', {}, N(n, 'question'))], () => iAm(x)) })) : null,
+      group('Waiting for you', m),
+      !m.length && !asking() && el('p', { className: 'empty', style: 'margin-top:26px' }, as ? 'Nothing is waiting for ' + as + '.' + (d.length ? '' : ' You can still open any question under All and say something about it.') : 'No question is waiting for anyone.'),
+      group('You answered', d),
+      owner && !boss && [el('h2', {}, 'Who approves'), el('p', { className: 'lead' }, 'Nobody has been chosen yet. Only you, who made this page, can choose.'), btn('Choose who approves', () => { tab = 'progress'; lists(); scrollTo(0, 0); $('boss')?.focus() })],
+    ]
+  },
+  approve() {
+    const L = Q.filter((q) => S.get(q.n).state !== 'approved' && has(q)), look = L.filter(alarm), rest = L.filter((q) => !alarm(q)), n = rest.slice(0, more['No warnings'] || 60)
+    const all = btn('Approve ' + (n.length < rest.length ? 'the ' + n.length + ' shown' : 'all ' + n.length), () => {
+      if (!all.dataset.sure) { all.dataset.sure = 1; all.textContent = 'You have read them? Approve ' + n.length + ' as ' + nameOf(uid); return }
+      n.forEach((q) => vote(q, 'yes'))
+      flush(); draw()
+    }, 'p')
+    return [
+      !L.length && el('p', { className: 'empty', style: 'margin-top:26px' }, 'Nothing is waiting for your approval.'),
+      group('Look at these first', look, null, (q) => row(q.n, true)),
+      rest.length > 0 && [group('No warnings', rest, 'Each approval is kept with your sign-in and the time, for exactly the words shown.', (q) => row(q.n, true)), n.length > 1 && el('div', { className: 'acts' }, all)],
+    ]
+  },
+  progress() {
+    const w = new Map()
+    for (const q of Q) { const s = S.get(q.n); if (s.owed) { const k = norm(s.who); if (!w.has(k)) w.set(k, [s.who, []]); w.get(k)[1].push(q) } }
+    const L = [...w.values()].sort((a, b) => (a[0] === NOBODY) - (b[0] === NOBODY) || b[1].length - a[1].length)
+    return [approver(), group('Different answers', Q.filter((q) => S.get(q.n).state === 'differ')), ...L.map(([who, qs]) => group(who === NOBODY ? 'Nobody has these yet' : who, qs)), !L.length && el('p', { className: 'empty' }, 'Nobody owes an answer.')]
+  },
+  all() {
+    const w = norm(find).split(' ').filter(Boolean)
+    const L = Q.filter((q) => { const s = S.get(q.n), t = norm([q.id, q.n, q.q, q.a, q.sec, s.who, ...s.said.map((e) => e.text)].join(' ')); return w.every((x) => t.includes(x)) })
+    if (!L.length) return [el('p', { className: 'empty' }, 'No question has these words.')]
+    let sec = ''
+    return some('all', L, (q) => { const h = (q.sec || '') !== sec && ((sec = q.sec || ''), sec); return [h && el('h2', {}, h), row(q.n)] })
+  },
+}
+// Only the page's owner can write who approves, and picks from the people Claude knows, not a typed name.
+let picking = false, picker = null
+function approver() {
+  if (picker && owner && (!boss || picking)) return picker
+  picker = null
+  const box = el('section', { id: 'who-' + (boss || '') + names[boss] + picking }, el('h2', {}, 'Who approves'))
+  if (boss && !picking) box.append(el('p', { className: 'lead' }, boss === uid ? 'You do. ' : nameOf(boss) + ' does. ', 'Nobody else can approve on this page.', owner && [' ', el('button', { type: 'button', className: 'lnk', onclick: () => { picking = true; lists() } }, 'Change')]))
+  else if (!owner) box.append(el('p', { className: 'lead' }, 'Nobody has been chosen yet, so nothing can be approved on this page.'))
+  else {
+    const hits = el('div', { id: 'hits' })
+    const set = async (id) => { try { await db.doc('job/approver').set({ id, at: new Date().toISOString() }); picking = false; picker = null; draw() } catch { hits.replaceChildren(el('p', { className: 'err' }, 'Not saved. Check your connection and try again.')) } }
+    let turn = 0
+    const look = async (v) => {
+      const t = ++turn, L = (await user?.search?.(v)) || []
+      if (t !== turn) return
+      hits.replaceChildren(...L.map((p) => btn([p.name, p.isMe || p.id === uid ? el('small', {}, 'you') : p.email && el('small', {}, p.email), p.guest && el('small', {}, 'from outside')], () => set(p.id))), ...(L.length ? [] : [el('p', { className: 'dim' }, v ? 'No one by that name.' : 'Or search for someone else above.')]))
+      if (!v && uid && !L.some((p) => p.id === uid)) hits.prepend(btn('I do', () => set(uid)))
+    }
+    box.append(el('p', { className: 'lead' }, 'Choose one person. Only they will be able to approve here, with their own sign-in. You can also leave this and approve through Claude.'), el('input', { id: 'boss', type: 'search', placeholder: 'Search by name', 'aria-label': 'Who approves', oninput: (e) => look(e.target.value) }), hits)
+    picker = box
+    if (uid) look('')
+    else hits.append(el('p', { className: 'dim' }, 'Claude can’t tell people apart here. Approve through Claude instead.'))
+  }
+  return box
+}
+
+// ---- one question
+const time = (at) => { const d = new Date(at); return isNaN(d) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) }
+const words = (pick, text) => el('p', { className: 't' }, pick && el('span', { className: 'pick' }, pick), text)
+function status(q) {
+  const s = S.get(q.n)
+  if (s.state === 'approved') return ['Approved by ' + (s.by ? nameOf(s.by) : q.by)]
+  if (s.state === 'differ') return ['Different answers', 1]
+  if (q.told || s.no) return ['Needs another look', 1]
+  if (s.owed && isMine(q) && tab === 'yours') return q.a || q.pick ? ['Is our draft right?'] : ['Needs your answer']
+  if (s.owed) return isMine(q) ? ['Waiting for you', 1] : [s.who === NOBODY ? 'Nobody has this yet' : 'Waiting for ' + s.who]
+  if (s.state === 'said') return [(s.said.at(-1).id === uid ? 'You' : nameOf(s.said.at(-1).id)) + ' answered']
+  return s.state === 'check' || (q.warn || []).length ? ['Has a warning', 1] : s.state === 'open' || s.state === 'ask' ? ['Still to do'] : ['Drafted']
+}
+function row(n, peek) {
+  let r = rows.get(n)
+  if (!r) {
+    const b = el('button', { type: 'button', 'aria-expanded': 'false', onclick: () => (r.on ? shut(n) : open(n)) }), art = el('article', { className: 'q', id: 'q' + n }, b)
+    r = { el: art, b, on: false, sig: '', info: el('div', { className: 'body', id: 'b' + n }), said: el('div'), form: el('div') }
+    r.info.append(r.said, r.form)
+    b.setAttribute('aria-controls', 'b' + n)
+    rows.set(n, r)
+  }
+  if (peek !== undefined) r.peek = peek
+  else if (tab !== 'approve') r.peek = false
+  const q = Q.find((x) => x.n === n)
+  if (!q) return r.el
+  const s = S.get(n), sig = JSON.stringify([q, s, r.on, tab === 'yours', r.peek, as, boss, uid, s.said.map((e) => nameOf(e.id)), boss && nameOf(boss), forms.get(n)?.mode])
+  if (sig === r.sig) return r.el
+  r.sig = sig
+  const [st, need] = status(q), last = s.said.at(-1) || { pick: q.pick, text: q.a }
+  r.b.replaceChildren(...[el('span', { className: 'no' }, q.id || n), el('span', { className: 'qq' + (q.q.length > 260 ? ' long' : '') }, r.on && el('small', {}, el('b', {}, q.id || n), info.customer + ' asks'), q.q), !(r.on && tab === 'yours' && s.owed) && el('span', { className: 'st' + (need ? ' need' : '') }, st),
+    ...(r.peek && !r.on && s.state !== 'differ' && (last.pick || last.text) ? [el('span', { className: 'peek' }, last.pick && el('span', { className: 'pick' }, last.pick), last.text)] : [])].filter(Boolean))
+  r.b.setAttribute('aria-expanded', r.on)
+  r.el.classList.toggle('on', r.on)
+  if (r.on && !r.info.isConnected) r.el.append(r.info)
+  if (!r.on) r.info.remove()
+  else r.said.replaceChildren(...detail(q, s).flat(9).filter(Boolean))
+  return r.el
+}
+function open(n, scroll, quiet) {
+  const q = Q.find((x) => x.n === n)
+  if (!q) return
+  row(n)
+  rows.get(n).on = true
+  const d = canSay() && keep.get('d:' + n)
+  if (!forms.get(n)) d ? form(q, d.mode || 'edit', d) : S.get(n).owed && isMine(q) && !q.a && !q.pick && canSay() && form(q, 'edit', null, null, quiet)
+  if (scroll) lists()
+  else row(n)
+  if (scroll) rows.get(n).el.scrollIntoView({ block: 'start' })
+}
+function shut(n) { rows.get(n).on = false; row(n) }
+function detail(q, s) {
+  const mine = spoke(q), draft = q.a || q.pick, f = forms.get(q.n)?.mode, me = canSay(), out_ = [], warn = (q.warn || []).filter((w) => !(q.why && w.startsWith('waiting for '))) // said already, above
+  if (q.why && s.state !== 'approved') out_.push(el('p', {}, el('b', {}, 'We need to know: '), q.why))
+  if (q.told) out_.push(el('p', { className: 'need' }, q.told))
+  if (draft) out_.push(el('div', { className: 'say' }, el('div', { className: 'h' }, q.state === 'approved' ? 'Our answer' : 'Our draft', el('small', {}, (q.src || []).length ? 'from ' + q.src.join('; ') : '')), words(q.pick, q.a),
+    warn.length > 0 && el('span', { className: 'warn' }, warn.map((w) => el('span', { className: 'need' }, w))),
+    iApprove() && !f && !(s.state === 'approved' && !s.of) && el('div', { className: 'acts' }, btn(s.said.length ? 'Approve ours' : 'Approve', () => { vote(q, 'yes'); after(q) }, s.said.length ? '' : 'p'), btn('It’s wrong', () => form(q, 'no')))))
+  for (const e of s.said) out_.push(el('div', { className: 'say' }, el('div', { className: 'h' }, e.id === uid ? 'You' : nameOf(e.id), el('small', {}, (e.t === 'agree' ? 'agreed with our draft, ' : '') + time(e.at))), e.t !== 'agree' && words(e.pick, e.text), e.until && el('p', { className: 'dim' }, 'True until ' + e.until),
+    !f && (e.id === uid || (iApprove() && e.t === 'answer')) && el('div', { className: 'acts' },
+      iApprove() && e.t === 'answer' && !(s.state === 'approved' && s.of === e.id) && [btn('Approve this', () => { vote(q, 'yes', e); after(q) }, 'p'), e.id !== uid && btn('It’s wrong', () => form(q, 'no', null, e))],
+      e.id === uid && [e.t === 'answer' && btn('Change it', () => form(q, 'edit', { pick: e.pick, text: e.text, until: e.until, on: e.on })), btn('Take it back', () => { say('a', q.n, { t: '' }); flush(); draw() })])))
+  if (s.no) out_.push(el('p', { className: 'need' }, nameOf(boss) + ' says it’s wrong' + (s.no.why ? ': ' + s.no.why : '')))
+  if (s.by === uid && uid) out_.push(el('div', { className: 'acts' }, btn('Take the approval back', () => { say('ok', q.n, { t: '' }); flush(); draw() })))
+  if (me && !f && !mine) out_.push(el('div', { className: 'acts' },
+    draft && s.owed && !iApprove() && btn('Yes, that’s right', () => { say('a', q.n, { t: 'agree', on: q.h }); flush(); after(q) }, 'p'),
+    btn(draft ? 'Change it' : 'Write an answer', () => form(q, 'edit', { pick: q.pick, text: q.a }), draft || !s.owed ? '' : 'p'),
+    s.owed && btn(isMine(q) ? 'Not mine' : 'It’s someone else’s', () => form(q, 'pass'))))
+  return out_
+}
+function vote(q, t, e, why) { say('ok', q.n, { t, of: e ? e.id : '', v: e ? W.seal(e) : q.seal, why: why || '' }) }
+// Done with this one: on to the next that waits for me
+function after(q) {
+  forms.delete(q.n)
+  keep.del('d:' + q.n)
+  rows.get(q.n)?.form.replaceChildren()
+  const L = tab === 'approve' ? Q.filter((x) => S.get(x.n).state !== 'approved' && has(x)) : Q.filter((x) => isMine(x) && S.get(x.n).owed)
+  const i = L.findIndex((x) => x.n === q.n), next = i >= 0 && tab !== 'all' && tab !== 'progress' && L.length > 1 ? L[(i + 1) % L.length] : null
+  document.activeElement?.blur?.()
+  rows.get(q.n).on = false
+  flush()
+  draw()
+  if (next) { open(next.n); const e = rows.get(next.n); if (e.el.isConnected) { e.b.focus({ preventScroll: true }); e.el.scrollIntoView({ block: 'nearest' }) } }
+}
+function form(q, mode, d, whose, quiet) {
+  const n = q.n, r = rows.get(n), id = (x) => x + n, quit = () => { forms.delete(n); keep.del('d:' + n); r.form.replaceChildren(); draw() }
+  d = d || {}
+  const on = d.on ?? q.h, err = el('p', { className: 'err', role: 'alert', hidden: true }), fail = (t) => { err.textContent = t; err.hidden = false }
+  const F = el('div', { className: 'form', onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing && (e.target.type === 'text' || e.ctrlKey || e.metaKey)) { e.preventDefault(); done(false) } } }) // not a form: the frame this runs in never submits one
+  const grab = () => ({ mode, on, of: whose?.id || d.of || '', pick: F.querySelector('input[type=radio]:checked')?.value || $(id('p'))?.value || '', text: $(id('t'))?.value || '', until: $(id('u'))?.value || '', to: $(id('to'))?.value || '', why: $(id('w'))?.value || '' })
+  F.addEventListener('input', () => { err.hidden = true; if (!keep.set('d:' + n, grab())) fail('This browser won’t keep what you type. Save before you leave the page.'); count() })
+  const lab = (x, t, small) => el('label', { htmlFor: id(x) }, t, small && [' ', el('small', {}, small)])
+  const size = (t) => (q.lim?.[1]?.startsWith('word') ? t.split(/\s+/).filter(Boolean).length : [...t].length)
+  const left = el('small', { id: id('c') })
+  const count = () => { const t = $(id('t')); if (q.lim && t && mode === 'edit') { const s = size(t.value.trim()); left.textContent = s + ' of ' + q.lim[0] + ' ' + (q.lim[1].startsWith('word') ? 'words' : 'characters') + (s > q.lim[0] ? ', too long' : ''); left.className = s > q.lim[0] ? 'need' : '' } }
+  let done
+  if (mode === 'edit') {
+    const opts = q.opts || [], list = opts.length > 6
+    if (opts.length) F.append(list ? el('div', {}, lab('p', 'Choose one'), el('select', { id: id('p') }, el('option', { value: '' }, q.free ? 'None' : 'Choose'), opts.map((o) => el('option', { value: o, selected: o === d.pick }, o))))
+      : el('fieldset', {}, el('legend', {}, q.free ? 'Choose one, if it fits' : 'Choose one'), opts.map((o, i) => el('label', { className: 'opt' }, el('input', { type: 'radio', name: id('p'), id: id('p') + '-' + i, value: o, checked: o === d.pick }), el('span', {}, o)))))
+    if (q.text) F.append(lab('t', 'Your answer', 'the way ' + info.customer + ' should read it'), el('textarea', { id: id('t'), value: d.text || '', maxLength: 20000 }), left)
+    F.append(el('details', { open: !!d.until, style: 'margin-top:12px' }, el('summary', { className: 'dim', style: 'cursor:pointer' }, 'Only true until a certain date?'), lab('u', 'True until'), el('input', { id: id('u'), type: 'date', value: d.until || '' })))
+    done = (ok) => {
+      const v = grab(), text = v.text.trim()
+      if (opts.length && !v.pick && !q.free) return fail('Choose one first.')
+      if (!text && !v.pick) return fail('Write an answer first.')
+      if (q.lim && size(text) > q.lim[0]) return fail(info.customer + ' allows ' + q.lim[0] + ' ' + q.lim[1].replace(/s$/, '') + 's. Make it shorter.')
+      const e = say('a', n, { t: 'answer', pick: v.pick, text, until: v.until, on })
+      if (ok) vote(q, 'yes', { ...e, id: uid })
+      after(q)
+    }
+    F.append(err, el('div', { className: 'acts' }, el('button', { type: 'button', className: 'btn p', id: id('s'), onclick: () => done(false) }, 'Save answer'), iApprove() && btn('Save and approve', () => done(true)), S.get(n).owed && !q.a && !q.pick && !spoke(q) ? btn(isMine(q) ? 'Not mine' : 'It’s someone else’s', () => { const v = grab(); form(q, 'pass'); forms.get(n).back = v }) : btn('Cancel', quit)))
+  } else if (mode === 'pass') {
+    const ps = (info.people || []).filter((p) => norm(p) !== norm(S.get(n).who))
+    F.append(lab('to', 'Who would know?', 'leave it empty if you don’t know'), el('input', { id: id('to'), value: d.to || '', maxLength: 80, autocomplete: 'off', list: id('l') }), el('datalist', { id: id('l') }, ps.map((p) => el('option', { value: p }))), lab('w', 'Anything they should know?'), el('input', { id: id('w'), value: d.why || '', maxLength: 500, style: 'width:100%' }))
+    done = () => { const v = grab(); say('a', n, { t: 'pass', was: S.get(n).who, to: v.to.trim(), why: v.why.trim() }); after(q) }
+    F.append(el('div', { className: 'acts' }, btn('Pass it on', () => done(), 'p'), btn('Cancel', () => { const v = forms.get(n)?.back; v ? form(q, 'edit', v) : quit() })))
+  } else {
+    whose = whose || S.get(n).said.find((e) => e.id === d.of)
+    F.append(lab('w', 'What is wrong with it?'), el('input', { id: id('w'), value: d.why || '', maxLength: 500, style: 'width:100%' }), err)
+    done = () => { const v = grab(); if (!v.why.trim()) return fail('Say what is wrong, so someone can fix it.'); vote(q, 'no', whose, v.why.trim()); after(q) }
+    F.append(el('div', { className: 'acts' }, btn('Send', () => done(), 'p'), btn('Cancel', quit)))
+  }
+  forms.set(n, { mode, on })
+  r.form.replaceChildren(F)
+  row(n)
+  count()
+  if (!quiet) F.querySelector('textarea,input:not([type=radio]),select')?.focus({ preventScroll: true })
+}
+
+// ---- start
+addEventListener('hashchange', () => { const h = location.hash.slice(1), m = /^q(\d+)$/.exec(h); if (!info) return; if (m) { if (more.at !== +m[1]) goto(+m[1]) } else if (tabs()[h] && h !== tab) { tab = h; lists() } })
+const stop = (t, small) => { if (!info) { $('head').textContent = t; $('sub').textContent = small || '' } }
+function ready() {
+  if (!got.job || !got.says) return
+  if (!info) return stop('Nothing to see here yet', owner ? 'Ask Claude to send the questions to this page.' : 'If someone sent you this link, ask them to share the page with you as a Contributor.')
+  clearTimeout(slow)
+  if (!ready.once) {
+    ready.once = true
+    as = keep.get('as') || (info.people || []).concat(Q.map((q) => q.who || '')).find((p) => p && myName && norm(p) === norm(myName)) || ''
+    if (uid) for (const k of keep.all('o:')) { const [, s, n] = k.split(':'), e = keep.get(k); if (e && out[s]) out[s][n] = W.entry(e) }
+    const h = location.hash.slice(1), m = /^q(\d+)$/.exec(h)
+    think()
+    tab = m ? 'all' : h
+    draw()
+    if (m) goto(+m[1])
+    else if (tab === 'yours') { const f = Q.find((q) => isMine(q) && S.get(q.n).owed); if (f) open(f.n, false, true) }
+    flush()
+  } else draw()
+  learn()
+}
+async function start() {
+  const C = window.claude
+  if (!C) return stop('Open this page from claude.ai')
+  slow = setTimeout(() => { if (info) { over = 'This may be out of date: the page can’t be reached.'; band() } else stop('Still trying to open it', 'Check your connection.') }, 10000)
+  ;[db, user] = await Promise.all([C.use('db'), C.use('user')])
+  if (!db) return clearTimeout(slow), stop('Sign in to Claude to open this page')
+  if (user) { const m = await user.me(); uid = m.id; myName = m.name; owner = await user.isOwner() }
+  const bad = (e) => { clearTimeout(slow); over = 'This page has lost its connection. Open it again. What you wrote is kept on this device.'; info ? band() : stop('This page can’t be opened right now', 'Close it and try again, or ask whoever shared it.') }
+  const fresh = (s) => { if (!s.metadata.fromCache && over) { over = ''; info && band() } }
+  db.collection('job').onSnapshot((s) => {
+    const d = new Map(s.docs.map((x) => [x.id, W.obj(x.data())])), i = d.get('info')
+    if (s.metadata.fromCache && !i) return
+    fresh(s)
+    if (i) { // every part has to be there: they are written together
+      const L = []
+      for (let k = 1; k <= i.parts; k++) L.push(...(Array.isArray(d.get('q' + k)?.qs) ? d.get('q' + k).qs : []))
+      info = i
+      Q = L
+      turn++
+    }
+    boss = W.str(d.get('approver')?.id) || null
+    got.job = true
+    ready()
+  }, bad)
+  db.collection('says').onSnapshot((s) => {
+    if (s.metadata.fromCache && !s.docs.length) return
+    fresh(s)
+    says = new Map(s.docs.map((x) => [x.id, x.data()]))
+    if (uid && !s.metadata.fromCache && !s.metadata.hasPendingWrites) mineBack(says.get(uid))
+    got.says = true
+    ready()
+  }, bad)
+}
+const hot = window.claude?.hot, boot = (d) => { for (const [k, v] of Object.entries(W.obj(d))) mem.set(k, v); start() }
+hot?.ready ? hot.ready(boot) : boot(hot?.data)
+}
+</script>
+</body>
+</html>
