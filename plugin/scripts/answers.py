@@ -14,7 +14,7 @@ import clash
 import files
 from files import Bad, letter
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 MILD = {"yes", "no", "partial", "partially", "partly", "n/a", "na", "not applicable", "y", "n"}
 VERB = r"(?:do|does|did|is|are|was|were|has|have|had|can|could|will|would|may|should|must|shall)\b"
 NOBODY = "nobody yet"

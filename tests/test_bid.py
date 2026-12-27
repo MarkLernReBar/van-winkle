@@ -304,7 +304,7 @@ class Finding(Bid):
         self.assertNotIn("Late proposals will not be opened", out)
         whole = bid.norm(out)
         for x in bid.places(bid.blocks(self.docx)):  # every passage is on one list or the other
-            if not x.get("h") and len(x["t"].split()) > 2 and x.get("cells") != (x["cols"] or None):  # but not a table's first row
+            if not x.get("h") and len(x["t"].split()) > 2:
                 first = bid.norm(bid.split(x["t"])[0])
                 self.assertTrue(any(first in t for t in held) or first[:200] in whole, first)
 

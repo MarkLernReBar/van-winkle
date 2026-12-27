@@ -41,7 +41,7 @@ An addendum: `V rfp addendum.docx --add <job>`. Leave out each old row that no l
 - `out` is for a definition, background, the same thing said twice. Never because it is hard or dull.
 - The buyer's own duties are set aside, and ranges skip them. Look through them once (`V matrix <job> --show theirs`) and sort any that does bind us with `"ours": "why"`.
 
-**Then read what the script passed over**: `V matrix <job> --show passed`, to the end. It misses some, such as an item in a checklist, a table of times or a line without a verb. Add each with `words`, copied exactly.
+**Then read what the script passed over**: `V matrix <job> --show passed`, to the end. It misses some, such as an item in a checklist, a table of times or a line without a verb. The end holds many short lines together: read those too. Add each with `words`, copied exactly.
 
 ## 3. Show them the facts
 

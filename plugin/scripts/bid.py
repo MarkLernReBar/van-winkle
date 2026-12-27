@@ -86,7 +86,7 @@ def from_text(raw, md):
             lines.append((n, page, None))  # not a paragraph's end, only a page's
             continue
         lines.append((n, page, l.rstrip()))
-    pages = {}
+    pages, aside = {}, {}
     for k, (_, p, l) in enumerate(lines):
         if l and l.strip():
             pages.setdefault(p, []).append(k)
@@ -94,7 +94,8 @@ def from_text(raw, md):
         same = lambda k: re.sub(r"\d+", "#", tidy(lines[k][2]))
         edge = [k for K in pages.values() for k in set(K[:4] + K[-4:]) if re.search(r"[^\W\d_]{3}", lines[k][2])]
         many = collections.Counter(t for _, t in {(lines[k][1], same(k)) for k in edge})
-        for k in [k for k in edge if many[same(k)] >= max(4, len(pages) / 2)]:
+        for k in sorted(k for k in edge if many[same(k)] >= max(4, len(pages) / 2)):
+            aside.setdefault(same(k), {"t": tidy(lines[k][2]), "at": f"line {lines[k][0]}", "page": lines[k][1], "aside": True})
             lines[k] = (*lines[k][:2], None)
     out, cur = [], None
     gap = turned = False
@@ -116,6 +117,8 @@ def from_text(raw, md):
             gap = True
             continue
         if re.search(r"(?:\.\s?){5,}\s*\d*$|\t\d+$", l) or re.fullmatch(r"[-=_*~#\s.|:]+", t):
+            if re.search(r"[^\W\d_]{3}", t):  # a line of the table of contents, or a price list drawn with dots
+                aside[t] = {"t": t, "at": f"line {n}", "page": p, "aside": True}
             if not (md and "|" in t):
                 cur, gap, turned = None, False, False
             continue
@@ -128,7 +131,7 @@ def from_text(raw, md):
         if "|" in l and (md or re.search(r"\S\s+\|\s+\S", l)):
             cells = [c.strip() for c in t.strip("| ").split("|")]
             first = not (cur and cur.get("cells"))
-            cur = add(n, p, " | ".join(c for c in cells if c), cells=cells, head=cells if first else cur["head"])
+            cur = add(n, p, " | ".join(c for c in cells if c), cells=cells, head=titles(cells) if first else cur["head"])
             gap = turned = False
             continue
         s, tab = LI.match(t), not md and len(re.findall(r"\S\s{4,}(?=\S)", l)) > 1
@@ -149,7 +152,7 @@ def from_text(raw, md):
         gap, turned, last = False, False, len(l)
     for b in out:
         b["t"] = re.sub(r"(\d) (st|nd|rd|th)\b", r"\1\2", b["t"])  # a raised "st" lands on a line of its own
-    return out
+    return out + list(aside.values())
 
 
 def roman(n):
@@ -228,7 +231,7 @@ class Numbers:
 
 def from_word(f):
     num, out = Numbers(f), []
-    count, toc = {"p": 0, "t": 0}, [False]
+    count, toc, aside = {"p": 0, "t": 0}, [False], []
 
     def para(p, at, inside=False):
         count["p"] += not inside
@@ -247,6 +250,7 @@ def from_word(f):
         raw = "".join("\t" if x.tag == "tab" else x.text for x in p.all("t", "tab") if x.up.tag != "tabs")
         toc[0] = bool(re.fullmatch(r"(table of )?contents:?", t, re.I)) or toc[0] and bool(re.search(r"\t\s*\d{1,3}\s*$", raw))
         if toc[0] or num.style(p).startswith("toc ") and re.search(r"\d$", t):
+            aside.append({"t": tidy(raw), "at": at or f"paragraph {count['p']}", "page": 0, "aside": True})
             return
         at = at or f"paragraph {count['p']}"
         full = f"{n} {t}" if n and re.search(r"\w", n) else t
@@ -277,8 +281,8 @@ def from_word(f):
                             for y in x.all("p"):
                                 para(y, at, True)
                 continue
-            head = head or cells
-            row(out, cells, head, at)
+            head = titles(cells) if head is None and any(cells) else head
+            row(out, cells, head or [], at)
 
     def walk(n):
         for k in n.kids:
@@ -295,7 +299,14 @@ def from_word(f):
             for i, x in enumerate(files.tree(f.part(part)).all("footnote", "endnote")):
                 if tidy(f._text(x)):
                     out.append({"t": tidy(f._text(x)), "at": f"{what} {i - 1}", "page": 0})
-    return out
+    return out + aside
+
+
+def titles(cells):
+    """The first row of a table, if it can be a row of titles. "General liability | $2,000,000 per claim" is not: that table has none."""
+    data = bool(cells and cells[0]) and any(re.fullmatch(r"\d[\d,]*(?:\.\d+)?\s*(?:%|points?|pts)?", c, re.I) for c in cells)
+    data = data or any(re.search(r"[$€£]\s?\d|^\d[\d,]*\+?\s*(?:hours?|(?:business |calendar |working )?days?|weeks?|months?|years?|minutes?|cop(?:y|ies)|pages?)\b|" + DATE, c, re.I) or len(c.split()) > 7 and re.search(r"\b(?:shall|must)\b", c, re.I) for c in cells)
+    return [] if data else cells
 
 
 def row(out, cells, head, at):
@@ -324,7 +335,7 @@ def blocks(path):
                     h = heading(big)
                     out.append({"t": big, "at": f"{s.name}, row {r}", "page": 0, **({"h": 2, "num": h[1] if h else "", "title": h[2] if h else big} if len(big.split()) < 9 and not big.endswith(".") else {})})
                 elif full:
-                    head = head or (cells if len(full) > 1 and all(len(c.split()) < 9 for c in full) else None)
+                    head = titles(cells) if head is None and all(len(c.split()) < 9 for c in full) else head
                     row(out, cells, head or [], f"{s.name}, row {r}")
         return out
     with open(path, "rb") as h:
@@ -483,6 +494,8 @@ def hunt(L, names):
     while i < len(L):
         b = L[i]
         i += 1
+        if b.get("aside"):
+            continue
         if b.get("h"):
             if POINTS.search(b["t"]) and EVAL.search(b["over"]) or re.search(r"\bpoints\b.*\d{2}", b["t"], re.I):
                 add(b, b["t"], mine=True)
@@ -650,7 +663,7 @@ def rfp(o):
     seen = {norm(r["t"]).lower(): r for r in B["rows"]}
     new, copies, told, touched = [], [], [], collections.OrderedDict()
     for p in o.file:
-        L = places(blocks(p))
+        L = [x for x in places(blocks(p)) if not x.get("aside")]
         words = sum(len(x["t"].split()) for x in L)
         if not words:
             raise Bad(f"no text in {os.path.basename(p)}")
@@ -825,17 +838,36 @@ def gist(r, room=400):
 
 
 def passed(path, B):
-    """What the RFP says that no row holds, so that a reader can see what the finder left alone."""
-    have, out, seen = "\n".join(norm(r["t"]) for r in B["rows"]), [], set()
+    """What the RFP says that no row holds, so that a reader can see what the finder left alone. Nothing may be missing from it without a word:
+    what is too short to judge by itself comes at the end, many to a line. Only bare numbers, blanks and headings are left out."""
+    bare = lambda t: re.sub(r"\W+", " ", re.sub(r"[\s._…]*\d*\s*$", "", t)).strip().lower()
+    have, out, seen, rest = "\n".join(norm(r["t"]) for r in B["rows"]), [], set(), []
     for f in B["files"]:
-        for x in places(blocks(os.path.join(path, "rfp", f["name"]))):
-            rest = [] if x.get("h") and len(x["t"].split()) < 7 else [t for t in ([x["t"]] if x.get("cells") else split(x["t"])) if len(t.split()) > 2 and norm(t) not in have]
-            t = " ".join(rest)
-            frame = x.get("cells") and (x["cells"] == x["cols"] or any(x["cells"][1:]) and all(re.fullmatch(r"\$?[\s_]*", c) for c in x["cells"][1:])) and not re.search(r"\d\s*(?:%|points)|\b(?:shall|must)\b", t)
-            if rest and not frame and norm(t) not in seen:
+        L, few = places(blocks(os.path.join(path, "rfp", f["name"]))), []
+        said = " " + " ".join(bare(x["t"]) for x in L if not x.get("aside")) + " "
+        for x in L:
+            if x.get("aside"):  # a line of the table of contents says nothing that its heading doesn't
+                if re.search(r"[$€£]|\d,\d{3}", x["t"]) or f" {bare(x['t'])} " not in said:
+                    few.append(x)
+                continue
+            blank = x.get("cells") and any(x["cells"][1:]) and all(re.fullmatch(r"\$?[\s_]*", c) for c in x["cells"][1:])
+            for t in [x["t"]] if x.get("cells") else split(x["t"]):
+                if not re.search(r"[^\W\d_]{3}|[$€£]\s?\d", t) or norm(t) in have or norm(t) in seen or x.get("h") and len(x["t"].split()) < 7 and not STRONG.search(t):
+                    continue
                 seen.add(norm(t))
-                out.append((x, t))
-    return out
+                if blank and not STRONG.search(t) or len(t.split()) < 3 and not STRONG.search(t):
+                    few.append(dict(x, t=t))
+                elif out and out[-1][0] is x:
+                    out[-1] = (x, out[-1][1] + " " + t)
+                else:
+                    out.append((x, t))
+        for x in few:
+            t = f"{re.sub(r'([._…])(?:[ ]?[._…]){3,}', ' ... ', x['t']).strip()} ({place(dict(x, sec=''))})"
+            if rest and rest[-1][0]["file"] == f["name"] and len(rest[-1][1]) + len(t) < 560:
+                rest[-1] = (rest[-1][0], rest[-1][1] + "; " + t)
+            else:
+                rest.append((dict(x, sec="", over="Short lines, blanks to fill in, and what is repeated at the edge of pages", file=f["name"]), t))
+    return out + rest
 
 
 def matrix(o):
@@ -847,7 +879,7 @@ def matrix(o):
                 last = x["over"]
                 print(f"== {x['sec'] + ' ' if x['sec'] else ''}{last or 'before the first heading'}")
             print(f"{k}. {place(x)}: {A.short(t, 600)}")
-        print(f"MORE: {len(L) - o.after - n} after these. Go on with --after {o.after + n}" if len(L) > o.after + n else "That is everything in the RFP that no row holds. Add what asks something of us with its exact words: {\"words\": \"...\", ...}")
+        print(f"MORE: {len(L) - o.after - n} after these. Go on with --after {o.after + n}" if len(L) > o.after + n else "That is everything in the text we were given that no row holds, down to short lines and the first row of each table. Add what asks something of us with its exact words: {\"words\": \"...\", ...}")
         return
     if o.out:
         return sheet(o, b, path, J, B)

@@ -31,11 +31,45 @@ class Reading(Bid):
     def test_lines_that_come_back_are_not_all_page_headers(self):
         pages = "".join(f"--- PAGE {k} ---\nFerry Tender 14\nItem {k}\n\nThe boat shall carry {k * 10} cars.\n\nThe crew shall hold licence {k}.\n\nMandatory\n\nThe pier shall be lit at gate {k}.\n\nBidders shall answer with Yes or No.\n\nThe deck shall be washed on day {k}.\n\nThe horn shall sound {k} times.\n\nThe mast shall be {k} meters.\n\nThe rope shall be {k + 5} meters.\n\n{k} | P a g e\n" for k in range(1, 7))
         L, R = self.find("p.txt", pages)
+        self.assertEqual([x["t"] for x in L if x.get("aside")][:1], ["Ferry Tender 14"])
+        L = [x for x in L if not x.get("aside")]
         text = "\n".join(x["t"] for x in L)
         self.assertEqual(text.count("Mandatory"), 6)
         self.assertNotIn("Ferry Tender 14", text)
         self.assertNotIn("P a g e", text)
         self.assertEqual({r["page"] for r in R}, set(range(1, 7)))
+
+    def test_a_table_without_titles_keeps_its_first_row(self):
+        rows = [["General liability", "$2,000,000 per claim"], ["Professional liability", "$5,000,000 per claim"], ["Cyber liability", "$10,000,000 per claim"]]
+        lead = "The Contractor shall carry this cover for the whole term of the contract."
+        cell = lambda c: f"<w:tc><w:p><w:r><w:t>{c}</w:t></w:r></w:p></w:tc>"
+        para = lambda t: f"<w:p><w:r><w:t>{t}</w:t></w:r></w:p>"
+        word = para("6.3 Insurance") + para(lead) + "<w:tbl>" + "".join(f"<w:tr>{''.join(map(cell, r))}</w:tr>" for r in rows) + "</w:tbl>"
+        o = io.BytesIO()
+        with zipfile.ZipFile(o, "w") as z:
+            z.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+            z.writestr("word/document.xml", f'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{word}</w:body></w:document>')
+        lines = "\n".join(" | ".join(r) for r in rows)
+        ruled = "\n".join(f"| {' | '.join(r)} |" + ("\n|---|---|" if r is rows[0] else "") for r in rows)  # what a converter makes of it
+        for name, data in (("a.txt", f"6.3 Insurance\n\n{lead}\n\n{lines}\n"), ("a.md", f"## 6.3 Insurance\n\n{lead}\n\n{ruled}\n"), ("a.docx", o.getvalue())):
+            held = [bid.norm(r["t"]) for r in self.rows(data, name)]
+            for r in rows:
+                self.assertIn(bid.norm(" ".join(r)), held, name)
+
+    def test_a_row_of_titles_is_still_one(self):
+        for c in (["Criterion", "Points"], ["ID", "Requirement", "M/D"], ["", "2027", "2028"], ["Cost item", "Year 1", "Year 2"], ["Criterion", "Max points (100)"]):
+            self.assertEqual(bid.titles(c), c)
+        for c in (["Price", "35"], ["1", "Proof of insurance"], ["Proposals due", "January 29, 2027"], ["Response time", "4 hours"], ["Under $100,000", "Required"], ["Bond", "10%"]):
+            self.assertEqual(bid.titles(c), [], c)
+
+    def test_nothing_goes_missing_without_a_word(self):
+        """The first row of a table, a line of two words, a blank to fill in, a page header: each is a row or in what was passed over."""
+        page = "--- PAGE {0} ---\nBidders must sign in at the gate\n\nThe pier was painted in year {0} by the crew of boat {0}.\n\nIts deck is {0} meters long.\n\nThe store holds {0} ropes.\n\nThere are {0} lamps.\n\nThe {0} benches are new.\n\n"
+        text = "1. Terms\n\nWorkers' compensation | As the law says\nAuto | Standard\n\nSubcontracting not allowed.\n\nSealed bids.\n\nBid bond | ______\n\nPerformance bond ............ $5,000\n\n" + "".join(page.format(k) for k in range(1, 7))
+        self.run_("rfp", self.temp("n.txt", text), "--customer", "Ferry Co", "--name", "n")
+        out = bid.norm(self.run_("matrix", "n", "--show", "passed") + self.run_("matrix", "n", "--show", "all"))
+        for w in ("Workers' compensation As the law says", "Auto Standard", "Subcontracting not allowed", "Sealed bids", "Bid bond", "$5,000", "Bidders must sign in at the gate"):
+            self.assertIn(w, out)
 
     def test_page_marks_and_tables_in_text(self):
         L = self.rows("[Page 1]\n1. Work\n\nThe boat shall float.\n\n[Page 2]\n\nItem | Requirement\nB-1 | The boat shall carry forty cars\n")
@@ -61,7 +95,7 @@ class Reading(Bid):
             z.writestr("word/styles.xml", f'<w:styles {W}><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style><w:style w:type="paragraph" w:styleId="TOC1"><w:name w:val="toc 1"/></w:style></w:styles>')
             z.writestr("word/document.xml", f"<w:document {W}><w:body>{body}</w:body></w:document>")
         L, R = self.find("c.docx", o.getvalue())
-        self.assertEqual(sum(x["t"].startswith("Scope") for x in L), 1)
+        self.assertEqual(sum(x["t"].startswith("Scope") for x in L if not x.get("aside")), 1)
         self.assertTrue(any("visit the pier" in r["t"] for r in R))
 
     def test_numbered_titles_and_lists_after_them(self):
