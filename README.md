@@ -73,3 +73,15 @@ Check every answer before it goes out, and [open an issue](https://github.com/Ma
 Everything is plain text in one folder of yours. The scripts use Python's standard library, make no network connections and read no passwords. Claude itself reads the questionnaire and the answers, as with anything else you give it. The library holds what you told customers about your security: share the folder with care. `forget` erases a questionnaire for good.
 
 MIT license. Not affiliated with any of the products named here.
+
+## Other Claude plugins in this suite
+
+Five free plugins that replace everyday business software inside Claude. Every fact links to its source and people make the decisions.
+
+| Plugin | What it replaces |
+| --- | --- |
+| [Horseman CRM](https://github.com/MarkLernReBar/horseman-crm) | Headless CRM with quote-linked deal updates and undo |
+| [Ichabod](https://github.com/MarkLernReBar/ichabod) | Sales call analysis, deal risk, and coaching tied to transcript quotes |
+| [Van Tassel](https://github.com/MarkLernReBar/van-tassel) | Hiring, blind application review, and mobile interview scorecards |
+| **Van Winkle** (this repo) | RFP and security questionnaire answers inside the customer's Excel or Word file |
+| [Tarry](https://github.com/MarkLernReBar/tarry) | Project scheduling that forecasts finish dates and cascade delays |
