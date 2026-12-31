@@ -329,7 +329,19 @@ function approver() {
 
 // ---- one question
 const time = (at) => { const d = new Date(at); return isNaN(d) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) }
-const words = (pick, text) => el('p', { className: 't' }, pick && el('span', { className: 'pick' }, pick), text)
+// lists, bold and links, which an answer keeps as marks in its text
+const LOOK = /\[([^[\]\n]+)\]\(((?:https?:\/\/|mailto:)[^\s()<>"]+)\)|(^|[^\p{L}\p{N}_*])\*\*([^\s*](?:.*?[^\s*])??)\*\*(?![\p{L}\p{N}_*])/gimu
+const look = (s) => {
+  const out = []
+  let at = 0
+  s = W.str(s).replace(/^([ \t]*)- +(?=\S)/gm, (m, i) => '\u2003'.repeat(i.length >> 1) + '• ')
+  for (const m of s.matchAll(LOOK)) {
+    out.push(s.slice(at, m.index), m[3], m[2] ? el('a', { href: m[2], target: '_blank', rel: 'noopener noreferrer' }, m[1].replaceAll('**', '')) : el('b', {}, look(m[4])))
+    at = m.index + m[0].length
+  }
+  return [...out, s.slice(at)]
+}
+const words = (pick, text) => el('p', { className: 't' }, pick && el('span', { className: 'pick' }, pick), look(text))
 function status(q) {
   const s = S.get(q.n)
   if (s.state === 'approved') return ['Approved by ' + (s.by ? nameOf(s.by) : q.by)]
@@ -358,7 +370,7 @@ function row(n, peek) {
   r.sig = sig
   const [st, need] = status(q), last = s.said.at(-1) || { pick: q.pick, text: q.a }
   r.b.replaceChildren(...[el('span', { className: 'no' }, q.id || n), el('span', { className: 'qq' + (q.q.length > 260 ? ' long' : '') }, r.on && el('small', {}, el('b', {}, q.id || n), info.customer + ' asks'), q.q), !(r.on && tab === 'yours' && s.owed) && el('span', { className: 'st' + (need ? ' need' : '') }, st),
-    ...(r.peek && !r.on && s.state !== 'differ' && (last.pick || last.text) ? [el('span', { className: 'peek' }, last.pick && el('span', { className: 'pick' }, last.pick), last.text)] : [])].filter(Boolean))
+    ...(r.peek && !r.on && s.state !== 'differ' && (last.pick || last.text) ? [el('span', { className: 'peek' }, last.pick && el('span', { className: 'pick' }, last.pick), last.text && last.text.replace(/\*\*(\S)/g, '$1').replace(/(\S)\*\*/g, '$1').replace(/\[([^[\]\n]+)\]\((?:https?:|mailto:)[^\s()]+\)/gi, '$1'))] : [])].filter(Boolean))
   r.b.setAttribute('aria-expanded', r.on)
   r.el.classList.toggle('on', r.on)
   if (r.on && !r.info.isConnected) r.el.append(r.info)

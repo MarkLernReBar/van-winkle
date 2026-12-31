@@ -387,7 +387,7 @@ WORTH = re.compile(r"\||\b(worth|max(?:imum)?|possible|total|up to|assigned|allo
 EVAL = re.compile(r"\b(evaluat\w*|criteria|criterion|scor(?:e|ing)|points|weight\w*|selection)\b", re.I)
 ASKING = re.compile(r"\b(require(?:d|ments?)|specifications?|scope|qualifications?|deliverables?|submittals?|checklist|mandatory|format|contents?|instructions?|duties|responsibilit\w+|obligations?|insurance|service levels?|forms?|minimum|tasks?)\b", re.I)
 HAND = re.compile(r"\b(submi(?:t|ts|tted|ssion)|sealed|cop(?:y|ies)|envelopes?|page limit|pages?|font|margins?|pdf|format|signed|signature|e-?mail(?:ed)?|upload\w*|portal|deadline|late|due|postmark\w*|fax\w*|proposals? (?:must|shall|should|will|may)|bids? (?:must|shall)|in (?:the|its|their|your) (?:proposal|response|bid)|with (?:the|its|their|your) (?:proposal|response|bid)|questions?|complete and return|letters? of|resum\w+|cost proposal|cover letter|amendments? to|withdraw\w*)\b", re.I)
-GATE = re.compile(r"\b(minimum (?:\w+ )?(?:qualif\w+|experience|requirements?)|non-?responsive|disqualif\w+|(?:be|is|are) (?:rejected|eliminated)|pass/?\s*fail|mandatory|to be eligible|debar\w+|suspended|(?:must|shall) (?:have|hold|possess|be (?:licen[sc]ed|registered|certified|authori[sz]ed))|years of|bid bond|bonding|not be considered)\b", re.I)
+GATE = re.compile(r"\b(minimum (?:\w+ )?(?:qualif\w+|experience|requirements?)|non-?responsive|disqualif\w+|(?:be|is|are) (?:rejected|eliminated)|pass/?\s*fail|mandatory|to be eligible|debar\w+|suspended|(?:must|shall) (?:have|hold(?! (?:an? |the |any |all |each )?(?:[\w-]+ ){0,3}(?:meetings?|sessions?|workshops?|calls?|reviews?|briefings?|training|harmless|conferences?|funds?|data|records?)\b)|possess|be (?:licen[sc]ed|registered|certified|authori[sz]ed))|years['’]? (?:of )?(?:[\w-]+,? (?:and |or )?){0,4}(?:experience|operations?|business|practice|service|existence|track record)|bid bond|bonding|not be considered)\b", re.I)
 QUAL = re.compile(r"\b(?:minimum|mandatory|eligib\w+)\b.{0,20}\b(?:qualif\w+|criteri\w+)|\bpass/?\s*(?:or )?fail\b|\beligibility\b", re.I)
 LAW = re.compile(r"\b(indemnif\w+|hold harmless|insurance|insurer|liabilit\w+|liable|terminat\w+|breach|default|governing|laws?|warrant\w*|assign(?:ment)?s? (?:the|this|its|any|of|or)|be assigned|confidential\w*|audit\w*|invoic\w+|payments?|taxes|discriminat\w+|intellectual property|ownership|dispute\w*|claims?|lobbying|drug|statut\w+|regulations|appropriat\w+|certifies|convicted)\b", re.I)
 TERMS = re.compile(r"\b(terms|conditions|contract|agreement|provisions|insurance|indemn\w+|legal|article|clauses?|federal|certification)\b", re.I)
@@ -460,7 +460,8 @@ def kind(s, over, cols=""):
     law, hand = TERMS.search(over) and not re.search(r"proposal|submi|instruction", over, re.I), ours and HAND.search(s)
     if TELL.match(s) and not re.search(r"scope|require", over, re.I):
         return "submit"
-    if (GATE.search(s) or QUAL.search(over.rpartition(" / ")[2]) and not re.search(DATE, s, re.I)) and not law and not re.search(r"late|deadline", s, re.I):
+    last = QUAL.search(over.rpartition(" / ")[2])  # under "Minimum qualifications", also when that stands in a chapter called Terms
+    if (GATE.search(s) or last and not re.search(DATE, s, re.I)) and (not law or last or re.search(r"\bminimum (?:\w+ )?qualif\w+", s, re.I)) and not re.search(r"late|deadline", s, re.I):
         return "gate"
     if hand and not law or re.search(DATE, s, re.I) and WHEN.search(s) or re.search(r"\bdisqualif|deadline\b", s, re.I):
         return "submit"
@@ -1034,11 +1035,28 @@ def backing(b, r):
     if texts and r.get("meets") == "yes":
         t = re.sub(r"\b(?:sections?|sec\.|articles?|attachments?|appendix|exhibits?|table|rfp)\s+(?:no\. ?|# ?)?[\w.-]+", "", r["t"], flags=re.I)
         t = OWN.sub("", LI.sub("", re.sub(r"^[^\s|]{1,12} \| ", "", t)))  # the row's own number is no claim
-        no = [x for x in A.unproven(t, texts + [b.cfg["name"]]) if re.search(r"\d", x)]
+        no = [x for x in A.unproven(t, texts + [b.cfg["name"]]) if re.search(r"\d", x) and not better(x, t, texts)]
         if no:
             look.append(f"they say {', '.join(no[:4])}, which {', '.join(r['from'])} do{'es' * (len(r['from']) == 1)}n't")
             old = True
     return bool(r.get("from")) and not old and r.get("meets") in ("yes", "partly"), look
+
+
+def better(x, t, texts):
+    """They want it within 72 hours and we do it within 48, or they want five years and we have been at it since 2014: other numbers, and no gap."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?) " + A.UNIT + "s?", x)
+    if not m:
+        return False
+    n, unit, t, src = float(m[1]), m[2], A.canon(t), A.canon("\n".join(texts))
+    size = lambda k, u: k * (A.LONG[u] * 2592000 if u in ("month", "quarter", "year") else A.LONG[u])
+    here = re.escape(f"{m[1]} {unit}") + r"s?\b"
+    if re.search(r"\b(?:within|in under|no (?:more|later|longer) than|not (?:more|later|longer) than|less than|at most|maximum of|up to)(?: \w+){0,2} " + here, t, re.I):
+        got = re.findall(r"\b(?:within|in under|no (?:more|later|longer) than|less than|at most)(?: \w+){0,2} (\d+(?:\.\d+)?) " + A.UNIT, src, re.I)
+        return bool(got) and all(size(float(k), u.lower()) <= size(n, unit) for k, u in got)
+    if unit == "year" and re.search(r"\b(?:at least|minimum(?: of)?|not? (?:less|fewer) than|more than) (?:\w+ )?" + here + "|" + here + r" (?:or more|(?:of )?(?:\w+ ){0,3}experience|in (?:business|operation))", t, re.I):
+        since = [int(y) for y in re.findall(r"\b(?:since|founded in|established in|started in|incorporated in)\D{0,14}((?:19|20)\d\d)\b", src, re.I)]
+        return bool(since) and A.today().year - max(since) > n
+    return False
 
 
 def facts(b, J, B):
@@ -1123,7 +1141,7 @@ def bid(o):
     if F["left"]:
         print(f"NOT SORTED YET: {len(F['left'])} of {len(B['rows'])} candidates. What follows leaves them out. Go on with: matrix {J['name']}")
     n = len(F["need"])
-    print(f"{len(F['rows'])} things they ask for, {len(F['musts'])} of them musts. Left out with a reason: {len(F['out'])}. The buyer's own duties: {len(F['theirs'])}")
+    print(f"{A.many(len(F['rows']), 'thing')} they ask for, {A.many(len(F['musts']), 'must')} among them. Left out with a reason: {len(F['out'])}. The buyer's own duties: {len(F['theirs'])}")
     print(f"Backed by an answer or document in date: {len(F['backed'])} of {n} ({pct(len(F['backed']), n)}). On a person's word: {len(F['word'])}")
     for k, t in (("no", "MUSTS WE DON'T MEET"), ("partly", "MUSTS WE MEET IN PART"), ("unknown", "MUSTS WE CAN'T SHOW YET")):
         print(f"{t}: {len(F[k])}")

@@ -8,6 +8,8 @@ from datetime import datetime, timedelta
 from xml.parsers import expat
 from xml.sax.saxutils import escape
 
+import rich
+
 LIMIT = 120 * 1024 * 1024
 csv.field_size_limit(LIMIT)
 
@@ -51,6 +53,12 @@ def area(s):
 
 class Node:
     __slots__ = ("tag", "pre", "at", "a", "inner", "close", "b", "kids", "text", "up")
+
+    @classmethod
+    def none(cls):
+        n = cls()
+        n.at, n.kids = {}, []
+        return n
 
     def all(self, *tags):
         for k in self.kids:
@@ -119,6 +127,13 @@ def splice(data, edits):
         out += [data[last:a], new.encode("utf-8")]
         last = b
     return b"".join(out + [data[last:]])
+
+
+def _grow(data, n, new):
+    """The file with something added at the end of this element, which may have been empty."""
+    if n.b == n.inner:
+        return splice(data, [(n.a, n.b, data[n.a:n.inner].decode().rstrip("/> ") + f">{new}</{n.pre}{n.tag}>")])
+    return splice(data, [(n.close, n.close, new)])
 
 
 def clean(s):
@@ -300,6 +315,9 @@ class Office:
         with zipfile.ZipFile(o, "w", zipfile.ZIP_DEFLATED) as z:
             for i in self.zip.infolist():
                 z.writestr(i, changed.get(i.filename) or self.raw[i.filename], compress_type=i.compress_type)
+            for n in changed:
+                if n not in self.names:
+                    z.writestr(n, changed[n])
         return o.getvalue()
 
 
@@ -626,7 +644,7 @@ def crossed(box):
 def into(text, v):
     """The text with the answer after its "Response:"."""
     m = SLOT.fullmatch(text)
-    return f"{m[1]} {v}" + re.sub(r"^[ \t_]+", "", m[2])
+    return m[1] + (" " if rich.lines(v)[0][0] == "p" else "\n") + v + re.sub(r"^[ \t_]+", "", m[2])
 
 
 def real(L):
@@ -639,6 +657,8 @@ TELLS = re.compile(r"\W*(please |kindly )?(complete|fill (in|out)|return|submit|
 
 def asks(s):
     s = s.replace("؟", "?")
+    if re.fullmatch(r"\W*(what|who|where|when|how)( [\w'’-]+){1,5}: [^?_:]*\w\.", s, re.I):  # "What is covered: all of it.", in an answer
+        return False
     return not TELLS.fullmatch(s) and len(s.split()) >= 3 and (s.rstrip(" .)*:_").endswith("?") or bool(re.search(r"\?(\s|$)", s)) or any(map(ASKS.match, s.split("\n"))))
 
 
@@ -646,7 +666,7 @@ RULE = re.compile(rf"\b({WHO}s?|proposals?|bids?|tenders?|responses?|answers?|th
 
 
 class Word(Office):
-    kind = "word"
+    kind, kinds, leads = "word", None, None
 
     def __init__(self, data):
         super().__init__(data)
@@ -654,11 +674,13 @@ class Word(Office):
             raise Bad("not a Word document")
         self.data = self.part("word/document.xml")
         body = next(tree(self.data).all("body"))
-        styles = {}
+        styles, self.styled = {}, {}  # styled: the numbers and bullets that come with a style
         if "word/styles.xml" in self.names:
             for s in tree(self.part("word/styles.xml")).all("style"):
                 n = s.kid("name")
                 styles[s.at.get("w:styleId")] = (n.at.get("w:val", "") if n else "").lower()
+                num, up = next(s.all("numPr"), None), s.kid("basedOn")
+                self.styled[s.at.get("w:styleId")] = num, up.at.get("w:val") if up is not None else None
         self.sheets, self.spots, self.paras = [], {}, []
         self._walk(body, styles)
         t = self._running(Sheet("Text"))
@@ -671,6 +693,7 @@ class Word(Office):
         t.headings, t.asked, t.loose = set(), set(), []
         t.boxes = {}  # question paragraph: {choice: the paragraph with its box or dropdown}
         t.slots = {}  # question paragraph: (how the answer goes in, paragraph)
+        t.stood = {}  # question paragraph: the paragraphs with what is answered already
         t.take = lambda r: self._question(t, r - 1)
         text = lambda i: P[i][1]
         after = lambda i: next((k for k in range(i + 1, len(P)) if text(k)), None)
@@ -770,16 +793,17 @@ class Word(Office):
             t.slots[i + 1] = "over", end + 1
         else:
             t.slots[i + 1] = "after", end
-        got, on = [], ticked(P[i][1])
+        got, on, t.stood[i + 1] = [], ticked(P[i][1]), []
         for k in range(end + 1, len(P)):
             x = P[k][1]
-            if P[k][2] or k + 1 in t.asked or k + 1 in t.headings:
+            if P[k][2] or k + 1 in t.asked or k + 1 in t.headings or SIGN.match(x) and re.search(r"_{3,}|^\W*[\w ’'/()]{1,40}:", x):
                 break
             if LEAD.match(x):
                 x = LEAD.sub("", x, count=1)
             on = on or ticked(x)
             if x and not PLACEHOLDER.fullmatch(x) and not (labels(x) or ticked(x)):
                 got.append(x)
+                t.stood[i + 1].append(k)
         t.cells.pop((i + 1, 2), None)
         t.cells.pop((i + 1, 3), None)
         if got and not all(RULE.search(x) for x in got):
@@ -943,29 +967,66 @@ class Word(Office):
         """The paragraph in this cell that ends in "Response:"."""
         return next((p for p in reversed([k for k in tc.kids if k.tag == "p"]) if re.fullmatch(rf"(.*\n)?{LEAD.pattern}", self._text(p), re.I | re.S)), None)
 
-    def _append(self, p, v, raw):
+    def replaced(self, sh, r):
+        """Paragraphs of running text that an answer to this question takes the place of."""
+        return [k for k in sh.stood.get(r, []) if k != sh.slots[r][1] and not RULE.search(self.paras[k][1])] if sh.get(r, 2) else []
+
+    def _after(self, p):
+        """Takes out what stands after "Response:" in a paragraph."""
+        m, at, edits = LEAD.match("".join(t.text if t.tag == "t" else " " if t.tag == "tab" else "\n" for t in self._bits(p))), 0, []
+        if not m:
+            return []
+        for t in self._bits(p):
+            size = len(t.text) if t.tag == "t" else 1
+            if at + size > m.end():
+                keep = t.text[:max(m.end() - at, 0)] if t.tag == "t" else ""
+                edits.append((t.inner, t.close, escape(keep.rstrip())) if t.tag == "t" else (t.a, t.b, ""))
+            at += size
+        return edits
+
+    @staticmethod
+    def _bits(p):
+        return [t for t in p.all("t", "tab", "br", "cr") if t.up.tag == "r"]
+
+    def _append(self, p, v, raw, left=()):
         """Puts the answer at the end of a paragraph, in place of a line drawn there."""
         edits = []
+        done = {a for a, _, _ in left}
         for t in reversed(list(p.all("t"))):
+            if t.inner in done:
+                continue
             x = re.sub(r"[\s_]+$", "", t.text)
             if x != t.text:
                 edits.append((t.inner, t.close, escape(x)))
             if x:
                 break
-        return edits + [(p.close, p.close, runs(" " + v, p.pre, self._look(p, raw)))]
+        L, look = rich.lines(v), self._look(p, raw)
+        if L[0][0] == "p":
+            edits.append((p.close, p.close, self.ink.runs([(" ", False, "")] + L.pop(0)[3], look)))
+        if L:
+            ppr = p.kid("pPr")
+            edits.append((p.b, p.b, self.ink.paragraphs(L, raw(ppr), look, self._numbered(ppr), first=False)))
+        return edits
 
     def _cell(self, tc, v, raw):
         p, first = tc.pre, next(tc.all("p"), None)
         ppr = raw(first.kid("pPr")) if first is not None else ""
         run = next(first.all("r"), None) if first is not None else None
-        rpr = raw(run.kid("rPr")) if run else ""
+        rpr = plain(raw(run.kid("rPr"))) if run else ""
         if not rpr and first is not None and first.kid("pPr") is not None:
             rpr = raw(first.kid("pPr").kid("rPr"))
+        if any(b and t.strip() for l in (self._spans(first) if first is not None else []) for t, b, _ in l) and any(not b and t.strip() for q in tc.all("p") for l in self._spans(q) for t, b, _ in l):  # what stands there starts with a bold word
+            rpr = rich.without(rpr, "b", "bCs")
         a = tc.kid("tcPr").b if tc.kid("tcPr") is not None else tc.inner
-        return a, tc.close, f"<{p}p>{ppr}" + runs(v, p, plain(rpr)) + f"</{p}p>"
+        return a, tc.close, self.ink.paragraphs(rich.lines(v), ppr, rpr, first is not None and self._numbered(first.kid("pPr")))
 
     def write(self, answers):
         edits, d = [], self.data
+        root = next(tree(d).all("document"))
+        self.ink = rich.Ink(root.pre, b"purl.oclc.org/ooxml/wordprocessingml" in d[:root.inner])
+        taken = {n: self.part(n).decode("utf-8", "replace") for n in self.names if n.startswith("word/_rels/document") or re.fullmatch(r"word/numbering\d*\.xml", n)}
+        self.ink.rid = next(x for k in itertools.count() for x in [f"vanwinkle{k or ''}x"] if not any(f'"{x}' in v for v in taken.values()))  # it may be a form that was filled in here before
+        self.ink.num = max([8999] + [int(x) for v in taken.values() for x in re.findall(r':(?:abstractNumId|numId)="(\d{1,8})"', v)]) + 1
         raw = lambda n: d[n.a:n.b].decode() if n is not None else ""
 
         for (s, r, c), v in answers.items():
@@ -991,21 +1052,212 @@ class Word(Office):
                 p = q.pre
                 how, at = sh.slots[r]
                 n = self.paras[at][0]
+                for k in self.replaced(sh, r):  # the answer comes in place of what stood there
+                    x = self.paras[k][0]
+                    if any(x.all("sectPr", "drawing", "pict")):
+                        edits += [(y.inner, y.close, "") for y in x.all("t")]
+                    else:
+                        edits.append((x.a, x.b, ""))
                 if how == "in":
-                    edits += self._append(n, v, raw)
+                    left = self._after(n)
+                    edits += left + self._append(n, v, raw, left)
                 elif how == "over":
                     ppr = raw(n.kid("pPr"))
                     run = next(n.all("r"), None)
-                    edits.append((n.a, n.b, f"<{p}p>{ppr}" + runs(v, p, plain(raw(run.kid("rPr"))) if run and self.paras[at][1] else self._look(q, raw)) + f"</{p}p>"))
+                    edits.append((n.a, n.b, self.ink.paragraphs(rich.lines(v), ppr, plain(raw(run.kid("rPr"))) if run and self.paras[at][1] else self._look(q, raw), self._numbered(n.kid("pPr")))))
                     up = n.up
                     while up is not None and up.tag in ("sdtContent", "sdt"):
                         edits += [(x.a, x.b, "") for k in up.kids if k.tag == "sdtPr" for x in k.all("showingPlcHdr")]
                         up = up.up
                 else:
-                    edits.append((n.b, n.b, f"<{p}p>" + runs(v, p, self._look(q, raw)) + f"</{p}p>"))
+                    edits.append((n.b, n.b, self.ink.paragraphs(rich.lines(v), "", self._look(q, raw))))
                 continue
             edits.append(self._cell(self.spots[s][r, c], v, raw))
-        return self.save({"word/document.xml": splice(d, edits)})
+        return self.save({**self._around(), "word/document.xml": splice(d, edits)})
+
+    def _around(self):
+        """The lists and links of the answers, added to the parts of the file that hold those."""
+        out, ink = {}, self.ink
+        if not (ink.links or ink.dots or ink.lists):
+            return out
+        rels, base = "word/_rels/document.xml.rels", ink.ns()
+        have = self.part(rels) if rels in self.names else b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+        top = next(tree(have).all("Relationships"))
+        new = [(i, "hyperlink", escape(u).replace('"', "&quot;"), ' TargetMode="External"') for u, i in ink.links.items()]
+        if ink.dots or ink.lists:
+            defs, nums = ink.numbering()
+            part = next((r.at["Target"] for r in top.all("Relationship") if r.at.get("Type", "").endswith("/numbering")), None)
+            part = part and (part[1:] if part.startswith("/") else "word/" + part)
+            if part in self.names:
+                data = self.part(part)
+                root = next(tree(data).all("numbering"))
+                A, N = ([k for k in root.kids if k.tag == t] for t in ("abstractNum", "num"))
+                a = A[-1].b if A else N[0].a if N else max([k.b for k in root.kids if k.tag == "numPicBullet"] or [root.inner])
+                n = N[-1].b if N else a
+                if root.b == root.inner:  # <w:numbering/>
+                    head = data[root.a:root.inner].decode().rstrip("/> ")
+                    edits = [(root.a, root.b, f"{head}>{defs}{nums}</{root.pre}numbering>")]
+                else:
+                    edits = [(a, a, defs + nums)] if a == n else [(a, a, defs), (n, n, nums)]
+                if root.pre != ink.p:
+                    edits = [(x, y, z.replace("<" + ink.p, "<" + root.pre).replace("</" + ink.p, "</" + root.pre)) for x, y, z in edits]
+                out[part] = splice(data, edits)
+            else:
+                part = next(f"word/numbering{k}.xml" for k in ("", *range(2, 99)) if f"word/numbering{k}.xml" not in self.names)
+                space = re.search(r'xmlns(?::\w+)?="([^"]*wordprocessingml/(?:2006/)?main)"', self.data[:5000].decode("utf-8", "replace"))
+                name = "xmlns:" + ink.p[:-1] if ink.p else "xmlns"
+                out[part] = f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><{ink.p}numbering {name}="{space[1] if space else rich.W}">{defs}{nums}</{ink.p}numbering>'.encode()
+                new.append((ink.rid + "List", "numbering", part[5:], ""))
+                kinds = self.part("[Content_Types].xml")
+                t = next(tree(kinds).all("Types"))
+                out["[Content_Types].xml"] = _grow(kinds, t, f'<{t.pre}Override PartName="/{part}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>')
+        if new:
+            x = "".join(f'<{top.pre}Relationship Id="{i}" Type="{base}/{kind}" Target="{to}"{more}/>' for i, kind, to, more in new)
+            out[rels] = _grow(have, top, x)
+        return out
+
+    def _numbers(self, ppr):
+        """(how deep it stands, list, level of that list) when a paragraph has a number or a bullet from Word."""
+        if ppr is None:
+            return None
+        n, st = ppr.kid("numPr"), ppr.kid("pStyle")
+        val = lambda x, t: next((v for v in [x.kid(t)] if v is not None), Node.none()).at.get("w:val")
+        at, of, seen_ = n and val(n, "ilvl"), n and val(n, "numId"), set()
+        st = st.at.get("w:val") if st is not None else None
+        while of is None and st in self.styled and st not in seen_:
+            seen_.add(st)
+            n, st = self.styled[st]
+            if n is not None:
+                at, of = at or val(n, "ilvl"), val(n, "numId")
+        deep = re.fullmatch(r"List(?:Bullet|Number)([2-5])", (ppr.kid("pStyle").at.get("w:val") or "") if ppr.kid("pStyle") is not None else "")
+        at = int(at) if at and at.isdigit() else 0
+        return (at or (int(deep[1]) - 1 if deep else 0), of, at) if of not in (None, "0") else None
+
+    def _numbered(self, ppr):
+        return self._numbers(ppr) is not None
+
+    def _list(self, at, of):
+        """What kind of list this is: bullet, none, or a way of counting, with a ) at the end if that is how it is written."""
+        if self.kinds is None:
+            self.kinds, self.starts, part = {}, {}, next((n for n in self.names if re.fullmatch(r"word/numbering\d*\.xml", n)), None)
+            t = tree(self.part(part)) if part else Node.none()
+            val = lambda x, k: x.kid(k).at.get("w:val", "") if x.kid(k) is not None else ""
+            fmt = {(a.at.get("w:abstractNumId"), l.at.get("w:ilvl")): val(l, "numFmt") + ")" * val(l, "lvlText").endswith(")") for a in t.all("abstractNum") for l in a.kids if l.tag == "lvl"}
+            begin = {(a.at.get("w:abstractNumId"), l.at.get("w:ilvl")): val(l, "start") for a in t.all("abstractNum") for l in a.kids if l.tag == "lvl"}
+            for n in t.all("num"):
+                for l in range(9):
+                    k = begin.get((val(n, "abstractNumId"), str(l)), "")
+                    self.starts["first", l, n.at.get("w:numId")] = int(k) if k.isdigit() else 1
+                for l in range(9):
+                    self.kinds[l, n.at.get("w:numId")] = fmt.get((val(n, "abstractNumId"), str(l)), "")
+                self.kinds["of", n.at.get("w:numId")] = val(n, "abstractNumId")
+                for o in n.all("lvlOverride"):
+                    if val(o, "startOverride").isdigit():
+                        self.starts[int(o.at.get("w:ilvl", 0)), n.at.get("w:numId")] = int(val(o, "startOverride"))
+                    for l in o.all("lvl"):
+                        self.kinds[int(o.at.get("w:ilvl", 0)), n.at.get("w:numId")] = val(l, "numFmt")
+        return self.kinds.get((at, of)) or self.kinds.get((0, of)) or "bullet"
+
+    def looks(self, s, at, a):
+        """What stands there already, with its lists, bold and links as marks. a is the same without them, and stays as it is when the two don't match."""
+        r, c = at
+        if s.name == "Text":
+            nodes = [self.paras[k][0] for k in s.stood.get(r, [])]
+        else:
+            tc = self.spots.get(s.name, {}).get((r, c - IN if c > IN else c))
+            nodes = list(tc.all("p")) if tc is not None else []
+        have = []
+        for p in nodes:
+            n = self._numbers(p.kid("pPr"))
+            have += [(n and (("more", n[0]) if k else n), sp) for k, sp in enumerate(self._spans(p))]
+        out, k = [], 0  # out: (list, spans)
+        for l in a.split("\n"):
+            l = l.strip()
+            if not l:
+                out.append((None, []))
+                continue
+            while k < len(have):
+                t = "".join(x for x, _, _ in have[k][1])
+                if t.strip() == l or not any(x for _, x in out) and t.rstrip().endswith(l):
+                    break
+                k += 1
+            else:
+                return a
+            cut, sp = t.rindex(l), []
+            for x, b, u in have[k][1]:
+                sp.append((x[max(cut, 0):], b, u))
+                cut -= len(x)
+            out.append((have[k][0], sp))
+            k += 1
+        full = [(n, sp) for n, sp in out if sp]
+        if all(b or not x.strip() for _, sp in full for x, b, _ in sp):  # their form is bold there
+            out = [(n, [(x, False, u) for x, _, u in sp]) for n, sp in out]
+        if len(full) < 2:
+            out = [(None, sp) for _, sp in out]
+        low, count, done, fresh = min((n[0] for n, _ in out if n and n[0] != "more"), default=0), {}, [], set()
+        for n, sp in out:
+            t = rich.mark(sp).strip()
+            if n and t:
+                if n[0] == "more":  # a new line within an item
+                    done.append("  " * (min(n[1] - low, 8) + 1) + t)
+                    continue
+                at, kind, k = min(n[0] - low, 8), self._list(n[2], n[1]), (n[2], n[1])
+                of = at, self.kinds.get(("of", n[1]), n[1])
+                count = {k: v for k, v in count.items() if k[0] <= at}
+                if k in fresh or k not in self.starts:
+                    count[of] = count[of] + 1 if of in count else self.starts.get(("first", *k), 1)
+                else:
+                    count[of] = self.starts[k]
+                fresh.add(k)
+                k = count[of]
+                k = chr((96 if "lower" in kind else 64) + k) if "Letter" in kind and 0 < k < 27 else k
+                t = "  " * at + ("- " if kind == "bullet" else "" if kind == "none" else f"{k}{')' if kind.endswith(')') else '.'} ") + t
+            done.append(t)
+        done = rich.tidy("\n".join(done))
+        return done if rich.seen(done) == rich.seen(rich.tidy(a)) else a
+
+    @staticmethod
+    def _to(field):
+        m = re.match(r'\s*HYPERLINK\s+"([^"]+)"(?:.*?\\l\s+"([^"]+)")?', field)
+        return m[1] + (f"#{m[2]}" if m[2] and "#" not in m[1] else "") if m else ""
+
+    def _spans(self, p):
+        """The lines of a paragraph, as [(text, bold, address)]."""
+        out, field = [[]], []
+        if self.leads is None:
+            rels = "word/_rels/document.xml.rels"
+            self.leads = {r.at.get("Id"): r.at.get("Target", "") for r in tree(self.part(rels)).all("Relationship") if r.at.get("TargetMode") == "External"} if rels in self.names else {}
+        web = lambda u: re.sub(r"[()\s<>\"]", lambda m: f"%{ord(m[0]):02X}", u.strip()) if re.match(r"(https?://|mailto:)[^\s]", u.strip(), re.I) else ""
+
+        def go(x, bold, link):
+            for k in x.kids:
+                if k.tag == "r":
+                    q = k.kid("rPr")
+                    b, st = (q.kid("b"), q.kid("rStyle")) if q is not None else (None, None)
+                    go(k, b.at.get("w:val", "1") not in ("0", "false", "off") if b is not None else st is not None and st.at.get("w:val") == "Strong", link)
+                elif k.tag == "fldChar":
+                    how = k.at.get("w:fldCharType")
+                    if how == "begin":
+                        field.append("")
+                    elif how == "end" and field:
+                        field.pop()
+                elif k.tag == "instrText" and field:
+                    field[-1] += k.text
+                elif k.tag == "hyperlink":
+                    u = next((self.leads.get(v, "") for a, v in k.at.items() if a.endswith(":id")), "")
+                    go(k, bold, web(u + ("#" + k.at["w:anchor"] if u and k.at.get("w:anchor") and "#" not in u else "")))
+                elif k.tag == "fldSimple":
+                    go(k, bold, web(self._to(k.at.get("w:instr", ""))) or link)
+                elif k.tag in ("br", "cr"):
+                    out.append([])
+                elif k.tag in ("del", "Fallback", "txbxContent", "p", "pPr", "rPr"):
+                    continue
+                elif k.tag in ("t", "tab", "sym", "checkBox"):
+                    out[-1].append((k.text if k.tag == "t" else " " if k.tag == "tab" else sym(k) if k.tag == "sym" else checkbox(k), bold, (web(self._to(field[-1])) if field else "") or link))
+                else:
+                    go(k, bold, link)
+        go(p, False, "")
+        return out
 
     def place(self, s, r, c):
         """Where in the file this is, to put the questions in the order they are read."""
@@ -1029,10 +1281,6 @@ def sym(k):
 def checkbox(k):
     on = k.kid("checked") or k.kid("default")
     return "☒" if on is not None and not any(v in ("0", "false") for v in on.at.values()) else "☐"
-
-
-def runs(v, p, rpr):
-    return f"<{p}r>{rpr}" + f"<{p}br/>".join(f'<{p}t xml:space="preserve">{escape(x)}</{p}t>' for x in v.split("\n")) + f"</{p}r>"
 
 
 def plain(rpr):
@@ -1110,7 +1358,11 @@ def document(title, parts):
     W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
     head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 
+    ink = rich.Ink("w:")
+
     def p(k, s):
+        if k == "p":
+            return ink.paragraphs(rich.lines(clean(s)), "", "")
         t = "<w:br/>".join(f'<w:t xml:space="preserve">{escape(x)}</w:t>' for x in clean(s).split("\n"))
         st = {"t": "Title", "h": "Heading1", "q": "Heading2"}.get(k)
         return "<w:p>" + (f'<w:pPr><w:pStyle w:val="{st}"/></w:pPr>' if st else "") + f"<w:r>{t}</w:r></w:p>"
@@ -1129,7 +1381,9 @@ def document(title, parts):
     with zipfile.ZipFile(o, "w", zipfile.ZIP_DEFLATED) as z:
         for n, x in files.items():
             z.writestr(n, x)
-    return o.getvalue()
+    w = Word(o.getvalue())
+    w.ink = ink
+    return w.save(w._around())
 
 
 def workbook(sheet, title, note, heads, rows, widths, inputs, lists, sift=False):

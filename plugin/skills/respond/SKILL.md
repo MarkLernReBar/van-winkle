@@ -27,7 +27,7 @@ For an RFP, read it all first and tell the user, briefly: the deadline, how to s
 - **Wrong?** `V look file.xlsx`, then `--map "Sheet:q=B,choice=C,text=D,id=A,rows=5-80"` (`choice` is the Yes/No or dropdown column, `text` the explanation), one for each block. Sheets without a map are read as usual; `--map "Cover:skip"` leaves one out. Running text is the sheet `Text`: `--map "Text:q=A,text=B,rows=42-42"` takes one paragraph.
 - **Compare the count** with the file, and look at `Read as headings`: a missed question loses the deal. Say which tabs were not taken.
 - `NOT READ`: tables, blanks and signature lines still empty. Map them or tell the user, who signs.
-- `What stood there already`: if it is the form's own instruction, open with `--over`.
+- `What stood there already`: if it is the form's own instruction, open with `--over`: the answer takes its place. Not for a signature line.
 - `THEIR RULE` is a length limit in the document: open with `--limit "300 char"` to enforce it. To open again, `V forget <job> --yes` first.
 - Requirements without a place to answer ("The system shall…"): use `V rfp`.
 - `THEY SENT ONE BEFORE`: what was approved then and still holds is drafted again. Tell the user what is new and changed. `NOT WHAT THEY WERE TOLD BEFORE`, in `status`: the user should know before the customer asks.
@@ -62,6 +62,7 @@ A Google Sheet or Doc: download it as .xlsx or .docx, and upload the result. A P
 - **"See section 4 of our manual" is no answer for a customer**, who doesn't have it. Say what the source itself says, nothing more, and note "backed only by a pointer to the manual".
 - **A Yes/No column beside "How many staff do you have?"** Leave `pick` out where `next` says you may. If the form insists on a tick in every row, put N/A if it is offered, with the real answer beside it, and tell the approver.
 - `{customer}` becomes this customer's name.
+- **Lists, bold and links** are marks in the answer: `- `, `1. ` or `a) ` at the start of a line (two spaces in front for a list within a list), `**bold**`, `[our trust page](https://…)`. In Word they become real lists, bold and links in the customer's own look; in Excel, plain text. ⏎ in what `next` prints is a new line: keep a source's lists when you use its words. Don't add bold or lists to a short answer. A link or a web address has to be in the source.
 
 **The other fields**
 - `ask` names one person from `people` who would know, `why` the exact thing they need to say. Nobody fits? "nobody yet", and ask the user.

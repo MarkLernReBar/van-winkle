@@ -222,7 +222,7 @@ class OtherTools(Case):
         self.assertIn("FROM THE SAME DAY", o)
         L = {x["q"]: x for x in self.book().live()}
         x = L["Is data encrypted at rest?"]
-        self.assertEqual((x["a"], x["pick"], x["on"], x["until"], x["by"], x["topic"]), ("Yes, with AES-256.\n- Databases\n- Backups & logs", "Yes", "2026-09-01", "2027-03-01", "Priya Nair", "Security / Data / Encryption"))
+        self.assertEqual((x["a"], x["pick"], x["on"], x["until"], x["by"], x["topic"]), ("Yes, with **AES-256**.\n- Databases\n- Backups & logs", "Yes", "2026-09-01", "2027-03-01", "Priya Nair", "Security / Data / Encryption"))
         self.assertIn("SAME QUESTION", self.run_("find", "Are databases encrypted?"))
         self.assertTrue(self.book().stale(L["How often are backups taken?"]))
         self.assertIn("NOTE Not for customers", self.run_("find", "backups taken"))

@@ -1,8 +1,9 @@
 """More tests for the RFP reader and the bid view: what went wrong when it was tried on real tenders, in texts that are made up here."""
-import io, json, os, re, sys, zipfile
+import io, json, os, re, sys, unittest, zipfile
 from xml.sax.saxutils import escape
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_bid import Bid, bid
+from test_answers import A
 
 WHO = bid.buyer(["Marlow County"])
 
@@ -208,6 +209,22 @@ class Sorting(Bid):
             h = f.read()
         self.assertNotIn("<img", h)
         self.assertLess(h.index("Nobody has decided yet"), h.index("Musts we don"))
+
+
+class SmallFaults(unittest.TestCase):
+    """Found while filming a bid from start to finish."""
+
+    def test_what_puts_a_bid_out(self):
+        for want, s, over in (("gate", "Any proposal that does not meet every minimum qualification in this section will be rejected without further review.", "Terms / Who may propose"), ("work", "The Contractor shall hold a progress meeting each week and send notes within two days.", "Project"),
+                              ("work", "The Contractor shall move seven years of readings from the present system.", "Moving the data"), ("gate", "The Proposer shall have five years of experience with utilities.", "Who may propose"),
+                              ("gate", "The Proposer shall hold a state license.", "Who may propose"), ("terms", "The Contractor shall maintain insurance.", "Terms")):
+            self.assertEqual(bid.kind(s, over), want, s)
+
+    def test_better_than_they_ask(self):
+        bid.A = A
+        for want, x, t, src in ((True, "72 hours", "Tell us within 72 hours.", "We tell customers within 48 hours."), (False, "72 hours", "Tell us within 72 hours.", "We tell customers within 5 days."), (False, "72 hours", "Keep logs for 72 hours.", "We answer within 48 hours."),
+                                (False, "72 hours", "Tell us within 72 hours.", "We answer within 48 hours, or within 10 days."), (True, "5 years", "At least five years of experience.", "In business since 2014."), (False, "5 years", "At least five years of experience.", "In business since 2025."), (False, "5 years", "Keep records for five years.", "In business since 2014.")):
+            self.assertEqual(bid.better(x, t, [src]), want, (t, src))
 
 
 if __name__ == "__main__":

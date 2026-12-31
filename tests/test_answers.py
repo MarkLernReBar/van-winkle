@@ -320,7 +320,7 @@ class Files(Case):
         f = files.read(out)
         text = [t for _, t, _ in f.paras]
         i = next(k for k, t in enumerate(text) if t.startswith("1.1"))
-        self.assertEqual(text[i + 1], "We make <scheduling> software & more.\nFor field teams.")
+        self.assertEqual(text[i + 1:i + 3], ["We make <scheduling> software & more.", "For field teams."])
         self.assertNotIn("[Enter response here]", text)
         self.assertIn("AES-256", f.sheets[0].get(2, 3))
 

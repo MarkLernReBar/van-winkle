@@ -11,7 +11,7 @@ Van Winkle fills in RFPs, security questionnaires and vendor assessments from yo
 - **What nobody knows goes to a person.** Each colleague gets a small Excel sheet with only their questions, and needs no Claude, account or seat. What they write back is read again before it goes out.
 - **Old answers don't pass as new.** Each has a date. After 12 months, or when a certificate runs out, it has to be checked again. Change a policy, and the answers that cite it are held back until someone looks.
 - **No other customer's name.** It checks for the names of the customers it knows before an answer is saved. An answer about one customer, such as their price, is marked as theirs and left for a person.
-- **Leaving Loopio or Responsive?** One step brings in the whole library export: answers, other wordings, topics, owners and the date each was last reviewed. Attachments and formatting stay behind, and it says which columns it left. One step takes it all out again as Excel, CSV or JSON.
+- **Leaving Loopio or Responsive?** One step brings in the whole library export: answers, other wordings, topics, owners and the date each was last reviewed. Lists, bold and links come along. Attachments, tables and pictures stay behind, and it says which columns it left. One step takes it all out again as Excel, CSV or JSON.
 
 ## Install
 
@@ -48,6 +48,8 @@ It needs a Claude plan with colleagues on it, such as Team or Enterprise: people
 It doesn't log in to portals such as Ariba, Whistic or OneTrust: it prepares the answers to paste. It doesn't read .xls files or open locked ones. In a long RFP, pricing, signatures, resumes and attachments are yours to do, and it lists the blanks it left.
 
 It checks numbers, dates and names against the source. Only a person can catch an answer whose numbers and names are real but used wrongly: true of another product or case, promising more than the source does, or answering a different question. When a helper wrote 30 subtly wrong answers it hadn't been built for, it stopped or flagged 19. So a person approves before anything goes out.
+
+**The look of an answer.** Paragraphs, bullets, numbered lists, bold and links are read from the Word files you answered before, and from an export of another tool, and arrive in the customer's Word file as real ones, in that file's own font. In Excel they become plain text, with the address of a link behind its words. Tables, pictures, italics and colors inside an answer are not kept.
 
 ## This is a beta
 
